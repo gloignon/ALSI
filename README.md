@@ -58,14 +58,52 @@ Note that you can swap our models with the official ones or with your own. This 
 
 ## French model benchmarks
 
-| Model | Sent | Tok | UPOS | Lemma | UAS | LAS |
+### Sentence segmentation on running text
+
+The [paragraph benchmark](https://github.com/gloignon/trankit/blob/7f4d9fb1829ff0268fe5f27df49389a9f399df3a/scripts/eval_sentence_segmentation.py)
+joins the 401 sentences in the cleaned French-GSD test set into 67 paragraphs
+of 1–12 sentences. A prediction is correct when its character span matches
+a gold sentence exactly after trimming whitespace.
+
+| System | Sentence span F1 (%) |
+|---|---:|
+| **ALSI Trankit v2** (CamemBERT-base) | 97.24 |
+| SaT (`sat-3l-sm`) | 96.66 |
+| Stanza (official French) | 95.65 |
+| syntok (rule-based) | 90.28 |
+
+### Tagging, lemmatization and dependency parsing
+
+ALSI Trankit v2 uses a CamemBERT-base encoder and a tokenizer trained on
+multi-sentence paragraphs. The scores below use gold words from the 401-sentence
+cleaned test set with the ALSI annotation scheme, where AUX is reserved for
+auxiliaries and copulas are tagged VERB. They evaluate the tagger, lemmatizer
+and parser with sentence boundaries and word segmentation supplied.
+
+| Model | UPOS | Lemma | UAS | LAS |
+|---|---:|---:|---:|---:|
+| **ALSI Trankit v2** (CamemBERT-base) | 98.70 | 97.16 | 96.06 | 93.96 |
+
+### Legacy spaCy and UDPipe evaluations
+
+The spaCy evaluator reconstructed one gold sentence at a time by joining its
+gold word forms with spaces. Only the tagging, lemmatization and parsing
+scores are shown for spaCy. Its sentence score came from pre-segmented inputs.
+
+| Model | UPOS | Lemma | UAS | LAS |
+|---|---:|---:|---:|---:|
+| **ALSI spaCy v1** (CNN tok2vec) | 95.64 | 93.99 | 90.52 | 85.94 |
+
+The UDPipe scores come from a separate end-to-end evaluation using its own
+tokenizer and sentence splitter on the cleaned French-GSD test set.
+
+| Model | Sentence F1 | Word F1 | UPOS | Lemma | UAS | LAS |
 |---|---:|---:|---:|---:|---:|---:|
-| **ALSI Trankit v1** (XLM-RoBERTa) | 100 | 96.29 | 98.32 | 97.01 | 94.68 | 92.19 |
-| **ALSI spaCy v1** (CNN tok2vec) | 99.64 | — | 95.64 | 93.99 | 90.52 | 85.94 |
 | **ALSI french_gsd-remix_3** (UDPipe) | 95.27 | 98.83 | 96.31 | 97.21 | 87.80 | 84.75 |
 | UDPipe 1 official (french-gsd-ud-2.5) | 93.59 | 98.71 | 95.45 | 93.68 | 86.56 | 83.22 |
 
-All metrics are end-to-end from raw text on a slighlty corrected French-GSD UD 2.16 test set (sentences with clear lemmatization or sentence tokenization errors were removed from train, dev and test set). Test on your own data and judge for yourself. For official UDPipe benchmarks see: https://ufal.mff.cuni.cz/udpipe/1/models
+See the [official UDPipe benchmarks](https://ufal.mff.cuni.cz/udpipe/1/models)
+for the upstream models.
 
 # Bibliography
 
