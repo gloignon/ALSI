@@ -56,6 +56,13 @@ By default, ALSI uses a Universal Dependency based model, with a custom model of
 
 Note that you can swap our models with the official ones or with your own. This enables to use the toolkit for English, for which most features will work natively.
 
+To use the French Trankit model, call
+`parse_text(texts, backend = "trankit")`.
+ALSI uses its Trankit fork and downloads the CamemBERT-based
+[`alsi-fr` model](https://github.com/gloignon/ALSI/releases/tag/models-v1)
+and its encoder on first use. When passing a local model directory, set
+`trankit_embedding` to the encoder used to train that model.
+
 ## French model benchmarks
 
 ### Sentence segmentation on running text

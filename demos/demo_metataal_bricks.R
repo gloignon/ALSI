@@ -42,8 +42,7 @@
 #   acl:relcl clause), so the brick counts come out right.
 #
 # Prerequisites:
-# - ALSI's Trankit backend at models/trankit_fr_v1/ (all sections). The setup
-#   block below fetches it on first run (~34 MB, one-time).
+# - ALSI's Trankit backend. It fetches the CamemBERT model on first use.
 #
 # Last update: 2026-07-07
 
@@ -61,14 +60,6 @@ source("R/fnt_setup.R",                encoding = "UTF-8")
 source("R/fnt_syntactic_complexity.R", encoding = "UTF-8")
 source("R/fnt_clause_split.R",         encoding = "UTF-8")
 source("R/fnt_metataal.R",             encoding = "UTF-8")
-
-# Fetch the French Trankit model on first run (see the parser-choice note in
-# the header for why Trankit rather than UDPipe). One-time, ~34 MB.
-trankit_model_path <- "models/trankit_fr_v1"
-if (!dir.exists(file.path(trankit_model_path, "xlm-roberta-base", "customized-mwt"))) {
-  message("French Trankit model not found — downloading from GitHub (one-time, ~34 MB)...")
-  source("R/artefact_builders/fetch_trankit_models.R")
-}
 
 # All example sentences for this demo, in one named vector. Names become
 # doc_id, so each sentence can be pulled back out by name later. Swap in the
@@ -99,8 +90,7 @@ sentences <- c(
 # carrying paragraph_id/sentence_id, the columns draw_metataal_bricks() needs
 # for embedded-clause detection. Downstream sections select their sentence(s)
 # by doc_id from this single parsed table.
-parsed <- parse_text(sentences,
-                     backend = "trankit", trankit_model = trankit_model_path)
+parsed <- parse_text(sentences, backend = "trankit")
 
 
 # 2) Per-sentence brick tally + total order ----

@@ -5,21 +5,16 @@
 # how to switch backends and what to expect from each one.
 #
 # Backends at a glance:
-#   "udpipe"  — default; fast, pure R, no extra setup; rule-assisted lemma
-#               via the Lefff dictionary; ~96.7% UPOS, 97.4% lemma accuracy
-#   "spacy"   — CNN-based; best sentence segmentation (100%); strong UPOS
-#               (~97.1%); trainable lemmatizer (no Lefff, ~94.1% lemma)
-#   "trankit" — XLM-RoBERTa transformer; highest UPOS (~98.3%) and dependency
-#               accuracy (UAS 94.7%, LAS 92.2%); slower; requires ~1.1 GB
-#               XLM-RoBERTa download on first use (cached afterwards)
+#   "udpipe"  — default; fast, with rule-assisted lemmatization.
+#   "spacy"   — CNN-based tagger and parser with a trained lemmatizer.
+#   "trankit" — CamemBERT-based tokenizer, tagger and parser.
 #
-# All three backends use the same retagged training data (copular être → VERB).
-# All metrics are end-to-end on the standard UD French-GSD test set.
+# The custom French models use the ALSI copula convention. The README
+# describes the evaluation protocol and scores for each backend.
 #
 # Prerequisites:
 #   - models/french_gsd-remix_3.udpipe    — UDPipe model
 #   - models/spacy_fr_gsd_alsi_v1/        — spaCy model
-#   - models/trankit_fr_v1/               — Trankit model
 #   - demo_corpora/viki_wiki.zip          — optional full corpus run
 #   (spaCy and Trankit Python packages are installed automatically on first use)
 #
@@ -37,7 +32,6 @@ source("R/fnt_setup.R", encoding = "UTF-8")
 # Model paths — edit these if your models live elsewhere.
 udpipe_model_path  <- "models/french_gsd-remix_3.udpipe"
 spacy_model_path   <- "models/spacy_fr_gsd_alsi_v1"
-trankit_model_path <- "models/trankit_fr_v1"
 
 # Load the UDPipe model into memory (needed only for the udpipe backend).
 # spaCy and Trankit load lazily on first parse_text() call.
@@ -52,10 +46,6 @@ udmodel_french <- udpipe_load_model(file = udpipe_model_path)
 if (!dir.exists(spacy_model_path)) {
   message("French spaCy model not found — downloading from GitHub (one-time, ~8 MB)...")
   source("R/artefact_builders/fetch_spacy_models.R")
-}
-if (!dir.exists(file.path(trankit_model_path, "xlm-roberta-base", "customized-mwt"))) {
-  message("French Trankit model not found — downloading from GitHub (one-time, ~34 MB)...")
-  source("R/artefact_builders/fetch_trankit_models.R")
 }
 
 # Three sentences that exercise different linguistic features:
@@ -97,14 +87,8 @@ print(dt_spacy[, .(doc_id, token_id, token, lemma, upos, dep_rel, head_token_id)
 
 # 4) Trankit backend ----
 #
-# XLM-RoBERTa transformer model fine-tuned on the same retagged French-GSD data.
-# Highest UPOS (~98.3%) and dependency accuracy (UAS 94.7%, LAS 92.2%); slower
-# than the other two. Python packages and the XLM-RoBERTa base model (~1.1 GB)
-# are downloaded from HuggingFace on the very first use and cached afterwards.
-#
-# The model files must be in models/trankit_fr_v1/ (same convention as UDPipe).
-
-dt_trankit <- parse_text(example_texts, backend = "trankit", trankit_model = trankit_model_path)
+# ALSI resolves and caches the CamemBERT model on first use.
+dt_trankit <- parse_text(example_texts, backend = "trankit")
 
 print(dt_trankit[, .(doc_id, token_id, token, lemma, upos, dep_rel, head_token_id)])
 

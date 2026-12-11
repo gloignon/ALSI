@@ -1,4 +1,5 @@
-# Fetch the Trankit French model, hosted as a GitHub release asset.
+# Fetch the legacy Trankit v1 French model for explicit local use.
+# parse_text(backend = "trankit") downloads the current model on demand.
 #
 # Only the fine-tuned "customized-mwt" model needs to be fetched (~34 MB).
 # The XLM-RoBERTa base model (~2 GB) is downloaded automatically from

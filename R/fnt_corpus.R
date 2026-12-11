@@ -188,13 +188,17 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #' @param txt Either a data.frame with columns \code{doc_id} and \code{text},
 #'   or a character vector of texts.
 #' @param backend One of \code{"udpipe"} (default), \code{"spacy"}, or
-#'   \code{"trankit"}. The trankit backend requires Python and will download
-#'   XLM-RoBERTa base (~1.1 GB) on first use.
+#'   \code{"trankit"}. The trankit backend requires Python. It uses the ALSI
+#'   fork of Trankit (github.com/gloignon/trankit), not the official package,
+#'   and downloads the released ALSI model plus its CamemBERT encoder
+#'   (~0.5 GB) on first use.
 #' @param ud_model Path to a UDPipe \code{.udpipe} model file.
 #'   Ignored when \code{backend != "udpipe"}.
-#' @param trankit_model Path to the Trankit model directory (the folder
-#'   containing \code{xlm-roberta-base/}). Ignored when
-#'   \code{backend != "trankit"}.
+#' @param trankit_model \code{NULL} (default) uses the released ALSI French
+#'   model \code{"alsi-fr"}, fetched once from the ALSI GitHub release. A
+#'   released model name, or the path to a local model directory (the folder
+#'   containing \code{<embedding>/<category>/}, see \code{trankit_embedding}).
+#'   Ignored when \code{backend != "trankit"}.
 #' @param trankit_category Category name used when training the Trankit model.
 #'   Default \code{"customized-mwt"}.
 #' @param trankit_gpu Logical; use GPU for Trankit inference. Default FALSE.
@@ -203,6 +207,8 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #' @param show_progress Logical; if TRUE, shows a progress bar or messages.
 #' @param future_plan Optional \pkg{future} plan. If NULL, uses the current
 #'   plan or falls back to sequential.
+#' @param trankit_embedding Encoder of a local model directory (default
+#'   \code{"xlm-roberta-base"}, as for the v1 model). Ignored for released models.
 #' @returns A \code{data.table} in CoNLL-U format (one row per token).
 parse_text <- function(txt,
                        backend          = c("udpipe", "spacy", "trankit"),
@@ -216,7 +222,8 @@ parse_text <- function(txt,
                        show_progress    = TRUE,
                        future_plan      = NULL,
                        parser           = "default",
-                       reparse_copulas  = TRUE) {
+                       reparse_copulas  = TRUE,
+                       trankit_embedding = "xlm-roberta-base") {
 
   backend <- match.arg(backend)
 
@@ -227,7 +234,8 @@ parse_text <- function(txt,
       trankit_category = trankit_category,
       trankit_gpu      = trankit_gpu,
       show_progress    = show_progress,
-      chunk_size       = chunk_size
+      chunk_size       = chunk_size,
+      trankit_embedding = trankit_embedding
     ))
   }
 
@@ -402,15 +410,33 @@ parse_text <- function(txt,
 # and Trankit needs Python 3.10, we declare the full combined requirement
 # exactly once, on whichever backend initializes Python first.
 .alsi_py_state <- new.env(parent = emptyenv())
+
+# The ALSI fork supplies CamemBERT support and the released model registry.
+.alsi_trankit_fork_ref <- "ee1cea14d2fd56d2b3603a260c073bdf4ed5b004"
+#' Identify the ALSI Trankit Python dependency
+#'
+#' @returns A Python requirement string for the pinned fork or local checkout.
+#' @keywords internal
+.alsi_trankit_requirement <- function() {
+  src <- Sys.getenv("ALSI_TRANKIT_SRC", "")
+  if (nzchar(src)) {
+    return(paste0("trankit @ file://", normalizePath(src, mustWork = TRUE)))
+  }
+  return(paste0("trankit @ git+https://github.com/gloignon/trankit.git@",
+                .alsi_trankit_fork_ref))
+}
 .alsi_py_state$declared <- FALSE
 
 .alsi_py_require <- function() {
   if (!isTRUE(.alsi_py_state$declared)) {
     reticulate::py_require(
       packages = c("spacy>=3.8.14,<3.9.0", "click",
-                   "trankit==1.1.2", "adapters==1.0.0",
+                   .alsi_trankit_requirement(), "adapters==1.0.0",
                    "transformers>=4.40,<4.44", "huggingface_hub<0.26",
-                   "numpy<2", "syntok"),
+                   "numpy<2", "syntok",
+                   # This Apple Silicon build avoids a second OpenMP runtime.
+                   paste0("torch==2.0.1; sys_platform == \"darwin\"",
+                          " and platform_machine == \"arm64\"")),
       python_version = "3.10"
     )
     .alsi_py_state$declared <- TRUE
@@ -509,31 +535,31 @@ parse_text <- function(txt,
 
 # ── Trankit backend ────────────────────────────────────────────────────────────
 
-.trankit_ensure_model <- function(model_dir) {
-  default <- "models/trankit_fr_v1"
-  path <- if (!is.null(model_dir)) model_dir else default
-  if (!dir.exists(path)) {
-    stop(
-      "parse_text | Trankit model not found at: ", path, "\n",
-      "Place the trankit_fr_v1 folder under models/ or pass trankit_model = <path>."
-    )
+#' Resolve a Trankit checkpoint and its encoder
+#'
+#' @param model Registry name, local checkpoint directory, or NULL for alsi-fr.
+#' @param category Checkpoint category for a local directory.
+#' @param embedding Encoder for a local directory.
+#' @returns A list with model directory, encoder and category.
+#' @keywords internal
+.trankit_resolve_model <- function(model, category, embedding) {
+  if (!is.null(model) && dir.exists(model)) {
+    return(list(dir = model, embedding = embedding, category = category))
   }
-  path
+  if (is.null(model)) model <- "alsi-fr"
+  resolver <- reticulate::import("trankit.service.models")
+  resolved <- resolver$resolve(model)
+  return(list(dir = resolved[[1]], embedding = resolved[[2]],
+              category = resolved[[3]]))
 }
 
 .parse_text_trankit <- function(txt, trankit_model, trankit_category,
                                 trankit_gpu, show_progress,
-                                chunk_size = 50L) {
+                                chunk_size = 50L,
+                                trankit_embedding = "xlm-roberta-base") {
   if (!requireNamespace("reticulate", quietly = TRUE)) {
     stop("Package 'reticulate' is required. Install it with install.packages('reticulate').")
   }
-
-  .alsi_py_require()
-
-  reticulate::source_python(
-    system.file("py/trankit_backend.py", package = "ALSI", mustWork = FALSE) |>
-      (\(p) if (nzchar(p)) p else here::here("py/trankit_backend.py"))()
-  )
 
   normalize_input <- function(x) {
     if (is.data.frame(x)) {
@@ -560,12 +586,24 @@ parse_text <- function(txt,
     stop("parse_text | txt must be a data.frame with doc_id/text or a character vector")
   }
 
-  txt_dt    <- normalize_input(txt)
-  model_dir <- .trankit_ensure_model(trankit_model)
+  txt_dt <- normalize_input(txt)
+  if (!nrow(txt_dt)) return(data.table::data.table())
+
+  # Validate a local model path before starting Python (released names are resolved by the fork).
+  if (!is.null(trankit_model) && grepl("[/\\\\]", trankit_model) && !dir.exists(trankit_model))
+    stop("parse_text | Trankit model not found at: ", trankit_model)
+
+  .alsi_py_require()
+
+  backend <- reticulate::import("trankit.service.backend")
+
+  m <- .trankit_resolve_model(trankit_model, trankit_category,
+                              trankit_embedding)
+  model_dir <- m$dir
   n         <- nrow(txt_dt)
 
   # Warm up the model before the progress bar so loading messages appear first.
-  reticulate::py$trankit_load(model_dir, trankit_category, trankit_gpu)
+  backend$trankit_load(model_dir, m$category, trankit_gpu, embedding = m$embedding)
 
   if (show_progress)
     message("parse_text (trankit) | ", n, " text(s) to process")
@@ -580,12 +618,13 @@ parse_text <- function(txt,
   rows <- vector("list", length(chunks))
   for (i in seq_along(chunks)) {
     idx <- chunks[[i]]
-    rows[[i]] <- reticulate::py$trankit_parse_texts(
+    rows[[i]] <- backend$trankit_parse_texts(
       texts     = as.list(txt_dt$text[idx]),
       doc_ids   = as.list(txt_dt$doc_id[idx]),
       model_dir = model_dir,
-      category  = trankit_category,
-      gpu       = trankit_gpu
+      category  = m$category,
+      gpu       = trankit_gpu,
+      embedding = m$embedding
     )
     if (!is.null(pb)) utils::setTxtProgressBar(pb, idx[length(idx)])
   }
