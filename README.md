@@ -54,6 +54,8 @@ By default, ALSI uses a Universal Dependency based model, with a custom model of
 -    ALSI/ISLA custom model: "Le (DET) chat (NOUN) est (VERB) gris (ADJ). Il (PRON) est (AUX) parti (VERB)." The copula "est" is tagged as VERB. The auxiliary "est" in the second sentence is also correctly tagged as AUX.
 -    Official model: "Le (DET) chat (NOUN) est (AUX) gris (ADJ).  Il (PRON) est (AUX) parti (VERB)." Both "est" are tagged as AUX, which is confusing for languages that have actual auxiliary verbs.
 
+`parse_text()` also makes copular *être* the head of its clause, for every backend, so that "Il est gris" has the same tree as "Il semble gris". The models themselves output the standard tree. Sentences with a copula are parsed a second time with a form of *paraître* or *sembler* in its place. Use `reparse_copulas = FALSE` to keep the standard tree. It is also kept in `ud_head_token_id` and `ud_dep_rel`.
+
 Note that you can swap our models with the official ones or with your own. This enables to use the toolkit for English, for which most features will work natively.
 
 To use the French Trankit model, call

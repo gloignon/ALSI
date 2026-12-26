@@ -209,7 +209,12 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'   plan or falls back to sequential.
 #' @param trankit_embedding Encoder of a local model directory (default
 #'   \code{"xlm-roberta-base"}, as for the v1 model). Ignored for released models.
-#' @returns A \code{data.table} in CoNLL-U format (one row per token).
+#' @param reparse_copulas Logical; if TRUE (default), copular \emph{être} heads
+#'   its clause, as \emph{sembler} does. Applies to every backend. See
+#'   \code{\link{reparse_copular_etre}}.
+#' @returns A \code{data.table} in CoNLL-U format (one row per token). With
+#'   \code{reparse_copulas = TRUE}, \code{ud_head_token_id} and
+#'   \code{ud_dep_rel} hold the parser's original tree.
 parse_text <- function(txt,
                        backend          = c("udpipe", "spacy", "trankit"),
                        ud_model         = "models/french_gsd-remix_3.udpipe",
@@ -228,24 +233,40 @@ parse_text <- function(txt,
   backend <- match.arg(backend)
 
   if (backend == "trankit") {
-    return(.parse_text_trankit(
-      txt              = txt,
-      trankit_model    = trankit_model,
-      trankit_category = trankit_category,
-      trankit_gpu      = trankit_gpu,
-      show_progress    = show_progress,
-      chunk_size       = chunk_size,
-      trankit_embedding = trankit_embedding
-    ))
+    parse_trankit <- function(x, progress) {
+      .parse_text_trankit(
+        txt              = x,
+        trankit_model    = trankit_model,
+        trankit_category = trankit_category,
+        trankit_gpu      = trankit_gpu,
+        show_progress    = progress,
+        chunk_size       = chunk_size,
+        trankit_embedding = trankit_embedding
+      )
+    }
+    result <- parse_trankit(txt, show_progress)
+    if (reparse_copulas) {
+      result <- reparse_copular_etre(
+        result, .text_reparser(function(x) parse_trankit(x, FALSE)))
+    }
+    return(result)
   }
 
   if (backend == "spacy") {
-    return(.parse_text_spacy(
-      txt           = txt,
-      spacy_model   = spacy_model,
-      show_progress = show_progress,
-      chunk_size    = chunk_size
-    ))
+    parse_spacy <- function(x, progress) {
+      .parse_text_spacy(
+        txt           = x,
+        spacy_model   = spacy_model,
+        show_progress = progress,
+        chunk_size    = chunk_size
+      )
+    }
+    result <- parse_spacy(txt, show_progress)
+    if (reparse_copulas) {
+      result <- reparse_copular_etre(
+        result, .text_reparser(function(x) parse_spacy(x, FALSE)))
+    }
+    return(result)
   }
 
   # ── UDPipe backend (original implementation) ─────────────────────────────────
@@ -295,10 +316,8 @@ parse_text <- function(txt,
   chunks <- lapply(idx, function(i) txt_dt[i, , drop = FALSE])
   
   worker_parse <- function(chunk, model_path) {
-    if (!exists(".udpipe_model", envir = .GlobalEnv)) {
-      assign(".udpipe_model", udpipe::udpipe_load_model(file = model_path), envir = .GlobalEnv)
-    }
-    parsed <- udpipe::udpipe(x = chunk, object = get(".udpipe_model", envir = .GlobalEnv), trace = FALSE, parser = parser)
+    parsed <- udpipe::udpipe(x = chunk, object = .cached_udpipe_model(model_path),
+                             trace = FALSE, parser = parser)
     data.table::as.data.table(parsed)
   }
   
@@ -315,8 +334,13 @@ parse_text <- function(txt,
     data.table::rbindlist(res, use.names = TRUE, fill = TRUE)
   }
   
+  convert_copulas <- function(result) {
+    if (!reparse_copulas) return(result)
+    return(reparse_copular_etre(result, .udpipe_reparser(ud_model)))
+  }
+
   if (n_cores <= 1 || length(chunks) == 1) {
-    return(parse_sequential())
+    return(convert_copulas(parse_sequential()))
   }
   
   n_cores <- min(n_cores, length(chunks))
@@ -326,7 +350,7 @@ parse_text <- function(txt,
     if (show_progress) {
       message("parse_text | future/future.apply not available, falling back to sequential")
     }
-    return(parse_sequential())
+    return(convert_copulas(parse_sequential()))
   }
   
   safe_worker <- function(chunk, model_path) {
@@ -349,7 +373,7 @@ parse_text <- function(txt,
     }
   } else {
     if (inherits(old_plan, "sequential") || inherits(old_plan, "SequentialFuture")) {
-      return(parse_sequential())
+      return(convert_copulas(parse_sequential()))
     }
     if (future::supportsMulticore()) {
       future::plan(future::multicore, workers = n_cores)
@@ -390,14 +414,7 @@ parse_text <- function(txt,
 
   result <- data.table::rbindlist(res, use.names = TRUE, fill = TRUE)
 
-  if (reparse_copulas) {
-    if (!exists(".udpipe_model", envir = .GlobalEnv)) {
-      assign(".udpipe_model", udpipe::udpipe_load_model(file = ud_model), envir = .GlobalEnv)
-    }
-    result <- reparse_copular_etre(result, get(".udpipe_model", envir = .GlobalEnv))
-  }
-
-  result
+  return(convert_copulas(result))
 }
 
 # ── Shared Python setup ───────────────────────────────────────────────────────
@@ -650,89 +667,197 @@ parse_text <- function(txt,
   return(dt)
 }
 
-#' Reparse Sentences Containing Copular Être
+# Forms that stand in for copular être while a sentence is reparsed. Ported from
+# alsi_ud_train/scripts/udpipe_api_fr.R, with the missing tenses added.
+.etre_substitutes <- local({
+  etre <- c("suis", "es", "est", "sommes", "êtes", "sont",
+            "étais", "était", "étions", "étiez", "étaient",
+            "fus", "fut", "fûmes", "fûtes", "furent",
+            "serai", "seras", "sera", "serons", "serez", "seront",
+            "serais", "serait", "serions", "seriez", "seraient",
+            "sois", "soit", "soyons", "soyez", "soient", "fût", "fussent",
+            "été", "étant", "être")
+  paraitre <- c("parais", "parais", "parait", "paraissons", "paraissez", "paraissent",
+                "paraissais", "paraissait", "paraissions", "paraissiez", "paraissaient",
+                "parus", "parut", "parûmes", "parûtes", "parurent",
+                "paraitrai", "paraitras", "paraitra", "paraitrons", "paraitrez", "paraitront",
+                "paraitrais", "paraitrait", "paraitrions", "paraitriez", "paraitraient",
+                "paraisse", "paraisse", "paraissions", "paraissiez", "paraissent", "parût", "parussent",
+                "paru", "paraissant", "paraitre")
+  sembler <- c("semble", "sembles", "semble", "semblons", "semblez", "semblent",
+               "semblais", "semblait", "semblions", "sembliez", "semblaient",
+               "semblai", "sembla", "semblâmes", "semblâtes", "semblèrent",
+               "semblerai", "sembleras", "semblera", "semblerons", "semblerez", "sembleront",
+               "semblerais", "semblerait", "semblerions", "sembleriez", "sembleraient",
+               "semble", "semble", "semblions", "sembliez", "semblent", "semblât", "semblassent",
+               "semblé", "semblant", "sembler")
+  list(paraitre = stats::setNames(paraitre, etre),
+       sembler  = stats::setNames(sembler, etre))
+})
+
+.substitute_etre_form <- function(form, verb) {
+  out <- unname(.etre_substitutes[[verb]][tolower(form)])
+  out[is.na(out)] <- verb
+  is_upper <- nchar(form) > 1L & form == toupper(form)
+  is_title <- !is_upper & grepl("^[[:upper:]]", form)
+  out[is_upper] <- toupper(out[is_upper])
+  out[is_title] <- paste0(toupper(substr(out[is_title], 1L, 1L)),
+                          substring(out[is_title], 2L))
+  return(out)
+}
+
+#' Make Copular Être the Head of Its Clause
 #'
-#' For sentences where \emph{être} is annotated with \code{dep_rel = "cop"},
-#' replaces its lemma with \emph{paraitre} in the CoNLL-U input and re-runs the
-#' parser only (tokenizer and tagger skipped). The parser then heads the copula
-#' as the main predicate and attaches the nominal/adjectival predicate as
-#' \code{xcomp}. Afterwards the original lemma is kept (only the dependency
-#' structure changes).
+#' In standard UD, the predicate heads a copular clause and \emph{être} is its
+#' \code{cop} dependent, so \emph{Il est gris} and \emph{Il semble gris} get
+#' different trees. In the ALSI convention both verbs head the clause and the
+#' predicate is an \code{xcomp}.
 #'
-#' This is a no-op when the custom ALSI model is used, since that model already
-#' outputs the correct structure. It is useful when running with the standard
-#' French-GSD model, which still uses the \code{cop} relation.
+#' Each sentence with an \emph{être} attached as \code{cop} is parsed again with
+#' the matching form of \emph{paraitre} (then \emph{sembler} for sentences where
+#' that fails). Only heads and relations are copied back, and the copula is
+#' tagged \code{VERB}. Changing the lemma alone has no effect, because the
+#' parsers read word forms.
 #'
-#' @param dt   A \code{data.table} of raw UDPipe output (from \code{parse_text}).
-#' @param ud_model_obj A loaded UDPipe model object (\code{udpipe_load_model()}).
-#' @returns A \code{data.table} with updated \code{head_token_id} and
-#'   \code{dep_rel} for affected sentences.
-reparse_copular_etre <- function(dt, ud_model_obj) {
-  cop_keys <- unique(dt[dep_rel == "cop" & tolower(lemma) %in% c("être", "etre"),
-                         .(doc_id, paragraph_id, sentence_id)])
-  if (nrow(cop_keys) == 0L) return(dt)
+#' A sentence keeps its original tree, with a warning, if the new parse does not
+#' have the same tokens, a single root and one head per token, or if a copula is
+#' still a \code{cop}. The rest of the tree can also change, since the whole
+#' sentence is reparsed.
+#'
+#' @param dt A \code{data.table} of raw parser output (from \code{parse_text}).
+#' @param reparser A function taking a table of sentences (columns
+#'   \code{.sent}, \code{token_id}, \code{token}, \code{lemma}, \code{upos},
+#'   \code{xpos}, \code{feats}) and returning \code{.sent}, \code{token},
+#'   \code{head_token_id} and \code{dep_rel} for the sentences it could parse.
+#' @returns \code{dt} with updated \code{head_token_id}, \code{dep_rel} and
+#'   \code{upos}, and the original tree in \code{ud_head_token_id} and
+#'   \code{ud_dep_rel}.
+reparse_copular_etre <- function(dt, reparser) {
+  dt <- copy(as.data.table(dt))
+  if (nrow(dt) == 0L) return(dt)
+  dt[, `:=`(ud_head_token_id = head_token_id, ud_dep_rel = dep_rel)]
 
-  message("reparse_copular_etre | reparsing ", nrow(cop_keys), " sentence(s)")
+  dt[, .row := .I]
+  dt[, .sent := .GRP, by = .(doc_id, paragraph_id, sentence_id)]
+  dt[, .cop := !is.na(dep_rel) & sub(":.*", "", dep_rel) == "cop" &
+       tolower(lemma) %in% c("être", "etre")]
+  # Multiword ranges and empty nodes have no head and are left untouched.
+  words <- dt[.sent %in% unique(dt$.sent[dt$.cop]) & !is.na(head_token_id) &
+                !grepl("[-.]", token_id)]
+  todo <- unique(words$.sent)
+  n_todo <- length(todo)
 
-  fna <- function(x) ifelse(is.na(x) | x == "", "_", as.character(x))
+  for (verb in names(.etre_substitutes)) {
+    if (length(todo) == 0L) break
+    input <- words[.sent %in% todo]
+    input[.cop == TRUE, `:=`(token = .substitute_etre_form(token, verb),
+                             lemma = verb, upos = "VERB")]
+    parsed <- as.data.table(reparser(input))
+    if (nrow(parsed) == 0L) next
+    new <- split(parsed, by = ".sent")
 
-  # Build CoNLL-U blocks and track expected row counts per sentence
-  blocks     <- character(nrow(cop_keys))
-  row_counts <- integer(nrow(cop_keys))
-
-  for (i in seq_len(nrow(cop_keys))) {
-    k    <- cop_keys[i]
-    rows <- dt[doc_id == k$doc_id & paragraph_id == k$paragraph_id &
-                 sentence_id == k$sentence_id]
-
-    lm <- fna(rows$lemma)
-    lm[rows$dep_rel == "cop" & tolower(rows$lemma) %in% c("être", "etre")] <- "paraitre"
-
-    token_lines <- paste(
-      fna(rows$token_id), fna(rows$token), lm,
-      fna(rows$upos), fna(rows$xpos), fna(rows$feats),
-      fna(rows$head_token_id), fna(rows$dep_rel),
-      "_", "_", sep = "\t"
-    )
-    blocks[i]     <- paste(c(token_lines, ""), collapse = "\n")
-    row_counts[i] <- nrow(rows)
+    for (old in split(input, by = ".sent")) {
+      tree <- new[[as.character(old$.sent[1L])]]
+      if (is.null(tree) || !.is_valid_reparse(old, tree)) next
+      dt[old$.row, `:=`(
+        head_token_id = methods::as(tree$head_token_id, class(dt$head_token_id)[1L]),
+        dep_rel       = tree$dep_rel
+      )]
+      todo <- setdiff(todo, old$.sent[1L])
+    }
   }
 
-  ann <- udpipe::udpipe_annotate(
-    ud_model_obj,
-    x         = paste(blocks, collapse = "\n"),
-    tokenizer = "conllu",
-    tagger    = "none",
-    parser    = "default"
-  )
-  new_dt <- as.data.table(as.data.frame(ann))
+  dt[.cop == TRUE & upos == "AUX", upos := "VERB"]
+  if (length(todo) > 0L) {
+    warning("reparse_copular_etre | ", length(todo), " of ", n_todo,
+            " copular sentence(s) kept their original tree.", call. = FALSE)
+  }
+  dt[, c(".row", ".sent", ".cop") := NULL]
+  return(dt[])
+}
 
-  # Assign sentence index using expected row counts (robust to MWT rows)
-  row_ends   <- cumsum(row_counts)
-  row_starts <- c(1L, row_ends[-length(row_ends)] + 1L)
-  new_dt[, .row := seq_len(.N)]
-  new_dt[, .sent_idx := findInterval(.row, row_starts)]
+# Same tokens, one root, every token reaching it, and no copula left as cop.
+.is_valid_reparse <- function(old, new) {
+  if (nrow(old) != nrow(new) || !all(tolower(old$token) == tolower(new$token))) return(FALSE)
+  ids  <- as.integer(old$token_id)
+  head <- as.integer(new$head_token_id)
+  if (anyNA(head) || sum(head == 0L) != 1L || !all(head %in% c(0L, ids))) return(FALSE)
+  if (any(sub(":.*", "", new$dep_rel[old$.cop]) == "cop")) return(FALSE)
+  parent <- match(head, ids)
+  node <- seq_along(ids)
+  for (i in seq_along(ids)) node <- parent[node]
+  return(all(is.na(node)))
+}
 
-  # Attach original keys
-  cop_keys[, .sent_idx := .I]
-  new_dt[cop_keys, on = ".sent_idx",
-          `:=`(.orig_doc = i.doc_id, .orig_para = i.paragraph_id,
-               .orig_sent = i.sentence_id)]
+# Load a UDPipe model once per session, reloading if another path is asked for.
+.cached_udpipe_model <- function(path) {
+  cached <- get0(".udpipe_model", envir = .GlobalEnv)
+  same <- !is.null(cached) &&
+    identical(normalizePath(cached$file, mustWork = FALSE),
+              normalizePath(path, mustWork = FALSE))
+  if (!same) {
+    cached <- udpipe::udpipe_load_model(file = path)
+    assign(".udpipe_model", cached, envir = .GlobalEnv)
+  }
+  return(cached)
+}
 
-  # Collect updates for syntactic words only (no MWT / empty nodes)
-  upd <- new_dt[!grepl("[-.]", token_id) & !is.na(.orig_doc),
-                 .(doc_id     = .orig_doc,
-                   paragraph_id = .orig_para,
-                   sentence_id  = .orig_sent,
-                   token_id,
-                   new_head   = head_token_id,
-                   new_deprel = dep_rel)]
+# Reparse given tokens with a UDPipe model, keeping its tags.
+.udpipe_reparser <- function(ud_model) {
+  force(ud_model)
+  function(words) {
+    model <- .cached_udpipe_model(ud_model)
+    blank <- function(x) ifelse(is.na(x) | x == "", "_", as.character(x))
+    # Some models emit FEATS with spaces, which UDPipe refuses to read back.
+    feats <- blank(words$feats)
+    feats[grepl("[[:space:]]", feats)] <- "_"
+    lines <- paste(blank(words$token_id), blank(words$token), blank(words$lemma),
+                   blank(words$upos), blank(words$xpos), feats,
+                   "_", "_", "_", "_", sep = "\t")
 
-  dt_out <- copy(dt)
-  dt_out[upd, on = .(doc_id, paragraph_id, sentence_id, token_id),
-          `:=`(head_token_id = i.new_head, dep_rel = i.new_deprel)]
+    parse_one <- function(idx) {
+      ann <- udpipe::udpipe_annotate(
+        model, x = paste0(paste(lines[idx], collapse = "\n"), "\n\n"),
+        tokenizer = "conllu", tagger = "none", parser = "default")
+      out <- strsplit(ann$conllu, "\n", fixed = TRUE)[[1L]]
+      out <- strsplit(out[grepl("^[0-9]+\t", out)], "\t", fixed = TRUE)
+      if (length(out) == 0L) return(NULL)
+      data.table(.sent = words$.sent[idx[1L]],
+                 token = vapply(out, `[`, "", 2L),
+                 head_token_id = vapply(out, `[`, "", 7L),
+                 dep_rel = vapply(out, `[`, "", 8L))
+    }
+    return(rbindlist(lapply(split(seq_len(nrow(words)), words$.sent), parse_one)))
+  }
+}
 
-  dt_out
+# Reparse sentences with a backend that only takes running text.
+.text_reparser <- function(parse) {
+  force(parse)
+  function(words) {
+    texts <- words[, .(text = gsub("(['\u2019]) ", "\\1", paste(token, collapse = " "))),
+                   by = .sent]
+    parsed <- parse(data.frame(doc_id = as.character(texts$.sent), text = texts$text))
+    if (nrow(parsed) == 0L) return(data.table())
+    parsed <- parsed[!is.na(head_token_id)]
+    parsed[, .(.sent = as.integer(doc_id), token, head_token_id, dep_rel)]
+  }
+}
+
+#' Restore the Parser's Original UD Tree
+#'
+#' Needed by features whose reference model was trained on standard UD trees,
+#' such as \code{deprel_surprisal()} and \code{attach_surprisal()}.
+#'
+#' @param dt Output of \code{parse_text}, optionally post-processed.
+#' @returns A copy of \code{dt} with the original heads and relations, or an
+#'   unchanged copy if they were not kept.
+restore_ud_tree <- function(dt) {
+  dt <- copy(as.data.table(dt))
+  if (all(c("ud_head_token_id", "ud_dep_rel") %in% names(dt))) {
+    dt[, `:=`(head_token_id = ud_head_token_id, dep_rel = ud_dep_rel)]
+  }
+  return(dt[])
 }
 
 #' Post-Process UDPipe Output
