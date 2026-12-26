@@ -537,7 +537,7 @@ parse_text <- function(txt,
   dt[, token_id      := as.integer(token_id)]
   dt[, head_token_id := as.integer(head_token_id)]
   dt[, feats         := ifelse(feats == "NA", NA_character_, feats)]
-  dt[, paragraph_id  := 1L]
+  dt[, paragraph_id  := as.integer(paragraph_id)]
   dt[, term_id       := .I]
 
   data.table::setcolorder(dt, intersect(

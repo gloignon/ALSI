@@ -110,3 +110,46 @@ test_that("spaCy: returns empty data.table for zero-row input", {
   dt <- parse_text(empty, backend = "spacy", spacy_model = SPACY_MODEL)
   expect_equal(nrow(dt), 0L)
 })
+
+# spaCy keeps any whitespace beyond a single space as a token of its own.
+parse_spacy_cols <- function(text) {
+  as.data.frame(parse_text(c(d = text), backend = "spacy", spacy_model = SPACY_MODEL)[
+    , .(sentence_id, token_id, token, upos, head_token_id, dep_rel)])
+}
+
+test_that("spaCy: extra whitespace does not change the parse", {
+  skip_if_not(dir.exists(SPACY_MODEL), "spaCy model not available")
+  expect_equal(parse_spacy_cols("Il dort\nsur le lit."), parse_spacy_cols("Il dort sur le lit."))
+  expect_equal(parse_spacy_cols("\n\n  Il  dort\tsur le lit. \n"), parse_spacy_cols("Il dort sur le lit."))
+  expect_equal(parse_spacy_cols("Il dit\u00a0: \u00ab\u202fBonjour\u202f\u00bb."),
+               parse_spacy_cols("Il dit : \u00ab Bonjour \u00bb."))
+})
+
+test_that("spaCy: a blank line ends the sentence and is not a word", {
+  skip_if_not(dir.exists(SPACY_MODEL), "spaCy model not available")
+  second <- parse_spacy_cols("Elle mange une pomme.")
+  for (gap in c("\n\n", "\r\n\r\n", "\n \t\n\n")) {
+    dt <- parse_spacy_cols(paste0("Le titre", gap, "Elle mange une pomme."))
+    expect_false(any(grepl("^\\s*$", dt$token)))
+    expect_equal(dt$token[dt$sentence_id == 1L], c("Le", "titre"))
+    last <- dt[dt$sentence_id == 2L, ]
+    expect_equal(last$token, second$token)
+    expect_equal(last$token_id, second$token_id)
+    expect_equal(last$head_token_id, second$head_token_id)
+  }
+})
+
+test_that("spaCy: paragraphs are numbered and sentence numbers continue across them", {
+  skip_if_not(dir.exists(SPACY_MODEL), "spaCy model not available")
+  dt <- parse_text(c(d = "Il dort. Elle rit.\n\nIl mange."), backend = "spacy", spacy_model = SPACY_MODEL)
+  ids <- unique(dt[, .(paragraph_id, sentence_id)])
+  expect_equal(ids$paragraph_id, c(1L, 1L, 2L))
+  expect_equal(ids$sentence_id, 1:3)
+})
+
+test_that("spaCy: whitespace-only documents give no rows and keep others intact", {
+  skip_if_not(dir.exists(SPACY_MODEL), "spaCy model not available")
+  dt <- parse_text(c(a = "\n\n \u00a0", b = "Il dort."), backend = "spacy", spacy_model = SPACY_MODEL)
+  expect_equal(unique(dt$doc_id), "b")
+  expect_equal(dt$token, c("Il", "dort", "."))
+})

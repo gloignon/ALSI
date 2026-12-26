@@ -12,6 +12,7 @@ and the lazy-load/cache pattern were informed by the cleanNLP R package
 which is acknowledged here as a design reference.
 """
 
+import re
 import sys
 
 _nlp = None
@@ -33,6 +34,18 @@ def spacy_load(model_path: str):
     print("spaCy pipeline ready.", file=sys.stderr, flush=True)
 
 
+def split_paragraphs(text: str):
+    """Split at blank lines and reduce all other whitespace to single spaces.
+
+    spaCy keeps whitespace beyond a single space (line breaks, double or
+    non-breaking spaces) as tokens, which the model then tags as words. Parsing
+    each paragraph alone also stops sentences from crossing a blank line.
+    """
+    text = re.sub(r"\r\n?", "\n", text)
+    parts = (" ".join(part.split()) for part in re.split(r"\n\s*\n", text))
+    return [part for part in parts if part]
+
+
 def spacy_parse_texts(texts, doc_ids, model_path: str):
     """Parse a list of texts and return a list of token-level dicts.
 
@@ -45,18 +58,18 @@ def spacy_parse_texts(texts, doc_ids, model_path: str):
     Returns
     -------
     list[dict] — one dict per token with keys matching udpipe output columns:
-        doc_id, sentence_id, token_id, token, lemma, upos, xpos,
+        doc_id, paragraph_id, sentence_id, token_id, token, lemma, upos, xpos,
         feats, head_token_id, dep_rel
     """
     spacy_load(model_path)
 
     rows = []
     for doc_id, text in zip(doc_ids, texts):
-        if not text or not text.strip():
-            continue
-
-        doc = _nlp(text)
-        for sent_id, sent in enumerate(doc.sents, start=1):
+        # Sentence numbers continue across the paragraphs of a document.
+        sents = ((par_id, sent)
+                 for par_id, par in enumerate(split_paragraphs(text or ""), start=1)
+                 for sent in _nlp(par).sents)
+        for sent_id, (par_id, sent) in enumerate(sents, start=1):
             sent_start = sent[0].i
             for tok in sent:
                 token_id = tok.i - sent_start + 1
@@ -67,6 +80,7 @@ def spacy_parse_texts(texts, doc_ids, model_path: str):
                 feats = str(tok.morph) if tok.morph else NA_STRING
                 rows.append({
                     "doc_id":        str(doc_id),
+                    "paragraph_id":  int(par_id),
                     "sentence_id":   int(sent_id),
                     "token_id":      int(token_id),
                     "token":         tok.text,
