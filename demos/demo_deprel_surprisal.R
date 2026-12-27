@@ -31,7 +31,7 @@
 # 1) Setup ----
 
 library(tidyverse)
-library(udpipe)
+library(udpipefast)
 library(data.table)
 
 source("R/fnt_deprel_surprisal.R", encoding = "UTF-8")

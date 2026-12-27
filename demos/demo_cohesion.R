@@ -189,7 +189,7 @@ if (file.exists("out/alector_parsed.Rds")) {
   dt_alector <- readRDS("out/alector_parsed.Rds")
 } else {
   message("Parsing ALECTOR with UDPipe (first run — a few minutes)...")
-  library(udpipe)
+  library(udpipefast)
   dt_alector <- post_process_lexicon(
     parse_text(build_corpus(ensure_alector_demo_corpus()),
                n_cores = max(1L, parallel::detectCores() - 1L))

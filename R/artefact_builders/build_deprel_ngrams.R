@@ -31,7 +31,7 @@ library(data.table)
 #' @returns A data.table with columns \code{head_pos}, \code{dep_rel},
 #'   \code{dep_pos}, \code{N} (raw count), ordered by descending \code{N}.
 build_deprel_ngrams <- function(conllu_path, exclude_pos = character(0)) {
-  dt <- setDT(udpipe::udpipe_read_conllu(conllu_path))
+  dt <- setDT(udpipefast::udpipe_read_conllu(conllu_path))
 
   # Head UPOS lookup keyed on (sentence_id, token_id) — built before filtering
   # so root tokens remain available as heads.

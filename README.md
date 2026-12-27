@@ -58,6 +58,12 @@ By default, ALSI uses a Universal Dependency based model, with a custom model of
 
 Note that you can swap our models with the official ones or with your own. This enables to use the toolkit for English, for which most features will work natively.
 
+The default backend needs the R package `udpipefast`, a faster fork of `udpipe` with the same functions and output. It is not on CRAN and is compiled from source during installation:
+
+```r
+remotes::install_github("gloignon/udpipe@alsi")
+```
+
 To use the French Trankit model, call
 `parse_text(texts, backend = "trankit")`.
 ALSI uses its Trankit fork and downloads the CamemBERT-based

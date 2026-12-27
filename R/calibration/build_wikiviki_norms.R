@@ -17,7 +17,7 @@
 #   Church & Gale (1995), Natural Language Engineering 1(2): 163-190
 #
 library(data.table)
-library(udpipe)
+library(udpipefast)
 
 ROOT <- normalizePath(file.path(
   if (!is.null(sys.frame(1)$ofile)) {

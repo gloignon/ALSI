@@ -23,7 +23,7 @@
 
 library(data.table)
 library(tidyverse)
-library(udpipe)
+library(udpipefast)
 library(effsize)  # for cohen.d()
 
 source("R/fnt_heights.R", encoding = "UTF-8")

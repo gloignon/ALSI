@@ -22,7 +22,7 @@
 # 0) Setup ----
 
 library(tidyverse)
-library(udpipe)
+library(udpipefast)
 
 source("R/fnt_corpus.R",       encoding = "UTF-8")
 source("R/fnt_syntactic_complexity.R", encoding = "UTF-8")
