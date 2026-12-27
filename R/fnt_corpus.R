@@ -187,21 +187,26 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'
 #' @param txt Either a data.frame with columns \code{doc_id} and \code{text},
 #'   or a character vector of texts.
-#' @param backend One of \code{"udpipe"} (default), \code{"spacy"}, or
-#'   \code{"trankit"}. The trankit backend requires Python. It uses the ALSI
-#'   fork of Trankit (github.com/gloignon/trankit), not the official package,
-#'   and downloads the released ALSI model plus its CamemBERT encoder
-#'   (~0.5 GB) on first use.
+#' @param backend One of \code{"udpipe"} (default), \code{"spacy"},
+#'   \code{"trankit"}, or \code{"trankit_native"}. The trankit backend requires
+#'   Python. It uses the ALSI fork of Trankit (github.com/gloignon/trankit), not
+#'   the official package, and downloads the released ALSI model plus its
+#'   CamemBERT encoder (~0.5 GB) on first use. The trankit_native backend runs the same model
+#'   without Python and returns the same table. It needs the R package
+#'   \pkg{trankitnative} and a \code{.trankit} model file.
 #' @param ud_model Path to a UDPipe \code{.udpipe} model file.
 #'   Ignored when \code{backend != "udpipe"}.
 #' @param trankit_model \code{NULL} (default) uses the released ALSI French
 #'   model \code{"alsi-fr"}, fetched once from the ALSI GitHub release. A
 #'   released model name, or the path to a local model directory (the folder
 #'   containing \code{<embedding>/<category>/}, see \code{trankit_embedding}).
-#'   Ignored when \code{backend != "trankit"}.
+#'   For \code{"trankit_native"}, the path to a \code{.trankit} file, or NULL for
+#'   \code{alsi-fr.trankit} in \code{$TRANKIT_MODEL_HOME} or
+#'   \code{~/.cache/trankit-alsi}. Ignored by the other backends.
 #' @param trankit_category Category name used when training the Trankit model.
-#'   Default \code{"customized-mwt"}.
+#'   Default \code{"customized-mwt"}. Not used by \code{"trankit_native"}.
 #' @param trankit_gpu Logical; use GPU for Trankit inference. Default FALSE.
+#'   Not used by \code{"trankit_native"}, which runs on the CPU.
 #' @param n_cores Number of parallel workers (1 = sequential, udpipe only).
 #' @param chunk_size Number of documents per chunk when parallelising.
 #' @param show_progress Logical; if TRUE, shows a progress bar or messages.
@@ -216,7 +221,8 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'   \code{reparse_copulas = TRUE}, \code{ud_head_token_id} and
 #'   \code{ud_dep_rel} hold the parser's original tree.
 parse_text <- function(txt,
-                       backend          = c("udpipe", "spacy", "trankit"),
+                       backend          = c("udpipe", "spacy", "trankit",
+                                        "trankit_native"),
                        ud_model         = "models/french_gsd-remix_3.udpipe",
                        spacy_model      = "models/spacy_fr_gsd_alsi_v1",
                        trankit_model    = NULL,
@@ -232,8 +238,11 @@ parse_text <- function(txt,
 
   backend <- match.arg(backend)
 
-  if (backend == "trankit") {
+  if (backend %in% c("trankit", "trankit_native")) {
     parse_trankit <- function(x, progress) {
+      if (backend == "trankit_native") {
+        return(.parse_text_trankit_native(x, trankit_model, progress, chunk_size))
+      }
       .parse_text_trankit(
         txt              = x,
         trankit_model    = trankit_model,
@@ -461,6 +470,38 @@ parse_text <- function(txt,
   return(invisible(NULL))
 }
 
+#' Check and Tabulate the Texts Given to parse_text
+#'
+#' @param x A data.frame with \code{doc_id} and \code{text}, or a character
+#'   vector, whose names become the document identifiers.
+#' @returns A \code{data.table} with columns \code{doc_id} and \code{text}.
+#'   Duplicate identifiers are an error.
+#' @keywords internal
+.parse_text_input <- function(x) {
+  if (is.data.frame(x)) {
+    if (!all(c("doc_id", "text") %in% names(x)))
+      stop("parse_text | data.frame must contain columns: doc_id, text")
+    dt <- as.data.table(x[, c("doc_id", "text")])
+    dups <- dt$doc_id[duplicated(dt$doc_id)]
+    if (length(dups) > 0)
+      stop("parse_text | duplicate doc_id values: ",
+           paste(unique(dups), collapse = ", "),
+           "\nEach document must have a unique doc_id.")
+    return(dt)
+  }
+  if (is.character(x)) {
+    ids <- if (!is.null(names(x))) names(x) else paste0("doc_", seq_along(x))
+    dt  <- data.table(doc_id = ids, text = unname(x))
+    dups <- dt$doc_id[duplicated(dt$doc_id)]
+    if (length(dups) > 0)
+      stop("parse_text | duplicate doc_id values: ",
+           paste(unique(dups), collapse = ", "),
+           "\nEach document must have a unique doc_id.")
+    return(dt)
+  }
+  stop("parse_text | txt must be a data.frame with doc_id/text or a character vector")
+}
+
 # ── spaCy backend ─────────────────────────────────────────────────────────────
 
 .parse_text_spacy <- function(txt, spacy_model, show_progress, chunk_size = 50L) {
@@ -475,32 +516,7 @@ parse_text <- function(txt,
       (\(p) if (nzchar(p)) p else here::here("py/spacy_backend.py"))()
   )
 
-  normalize_input <- function(x) {
-    if (is.data.frame(x)) {
-      if (!all(c("doc_id", "text") %in% names(x)))
-        stop("parse_text | data.frame must contain columns: doc_id, text")
-      dt <- as.data.table(x[, c("doc_id", "text")])
-      dups <- dt$doc_id[duplicated(dt$doc_id)]
-      if (length(dups) > 0)
-        stop("parse_text | duplicate doc_id values: ",
-             paste(unique(dups), collapse = ", "),
-             "\nEach document must have a unique doc_id.")
-      return(dt)
-    }
-    if (is.character(x)) {
-      ids <- if (!is.null(names(x))) names(x) else paste0("doc_", seq_along(x))
-      dt  <- data.table(doc_id = ids, text = unname(x))
-      dups <- dt$doc_id[duplicated(dt$doc_id)]
-      if (length(dups) > 0)
-        stop("parse_text | duplicate doc_id values: ",
-             paste(unique(dups), collapse = ", "),
-             "\nEach document must have a unique doc_id.")
-      return(dt)
-    }
-    stop("parse_text | txt must be a data.frame with doc_id/text or a character vector")
-  }
-
-  txt_dt <- normalize_input(txt)
+  txt_dt <- .parse_text_input(txt)
 
   if (!dir.exists(spacy_model)) {
     stop("parse_text | spaCy model not found at: ", spacy_model,
@@ -578,32 +594,7 @@ parse_text <- function(txt,
     stop("Package 'reticulate' is required. Install it with install.packages('reticulate').")
   }
 
-  normalize_input <- function(x) {
-    if (is.data.frame(x)) {
-      if (!all(c("doc_id", "text") %in% names(x)))
-        stop("parse_text | data.frame must contain columns: doc_id, text")
-      dt <- as.data.table(x[, c("doc_id", "text")])
-      dups <- dt$doc_id[duplicated(dt$doc_id)]
-      if (length(dups) > 0)
-        stop("parse_text | duplicate doc_id values: ",
-             paste(unique(dups), collapse = ", "),
-             "\nEach document must have a unique doc_id.")
-      return(dt)
-    }
-    if (is.character(x)) {
-      ids <- if (!is.null(names(x))) names(x) else paste0("doc_", seq_along(x))
-      dt  <- data.table(doc_id = ids, text = unname(x))
-      dups <- dt$doc_id[duplicated(dt$doc_id)]
-      if (length(dups) > 0)
-        stop("parse_text | duplicate doc_id values: ",
-             paste(unique(dups), collapse = ", "),
-             "\nEach document must have a unique doc_id.")
-      return(dt)
-    }
-    stop("parse_text | txt must be a data.frame with doc_id/text or a character vector")
-  }
-
-  txt_dt <- normalize_input(txt)
+  txt_dt <- .parse_text_input(txt)
   if (!nrow(txt_dt)) return(data.table::data.table())
 
   # Validate a local model path before starting Python (released names are resolved by the fork).
@@ -651,20 +642,97 @@ parse_text <- function(txt,
 
   dt <- data.table::rbindlist(lapply(rows, as.list), use.names = TRUE, fill = TRUE)
 
+  dt[, feats := ifelse(feats == "NA", NA_character_, feats)]
+  return(.format_trankit_rows(dt))
+}
+
+#' Put Trankit Rows in the ALSI Column Layout
+#'
+#' @param dt A \code{data.table} with one row per syntactic word.
+#' @returns \code{dt} with \code{paragraph_id} and \code{term_id} added, integer
+#'   token numbers, and columns in the order shared by the backends.
+#' @keywords internal
+.format_trankit_rows <- function(dt) {
   dt[, token_id      := as.integer(token_id)]
   dt[, head_token_id := as.integer(head_token_id)]
-  dt[, feats         := ifelse(feats == "NA", NA_character_, feats)]
   dt[, paragraph_id  := 1L]
   dt[, term_id       := .I]
-
-  data.table::setcolorder(dt, intersect(
-    c("doc_id", "paragraph_id", "sentence_id", "term_id",
-      "token_id", "token", "lemma", "upos", "xpos", "feats",
-      "head_token_id", "dep_rel"),
-    names(dt)
+  data.table::setcolorder(dt, c(
+    "doc_id", "paragraph_id", "sentence_id", "term_id",
+    "token_id", "token", "lemma", "upos", "xpos", "feats",
+    "head_token_id", "dep_rel"
   ))
-
   return(dt)
+}
+
+.alsi_trankit_native <- new.env(parent = emptyenv())
+
+#' Load a Packed Trankit Model, Once per Session
+#'
+#' @param model Path to a \code{.trankit} file, or NULL for
+#'   \code{alsi-fr.trankit} in \code{$TRANKIT_MODEL_HOME} or
+#'   \code{~/.cache/trankit-alsi}, the folder used by the Python backend.
+#' @returns A model from \code{trankitnative::trankit_load_model}. The last one
+#'   is kept in memory until another file, or a newer version of it, is asked for.
+#' @keywords internal
+.load_trankit_native <- function(model) {
+  if (is.null(model)) {
+    model <- file.path(
+      Sys.getenv("TRANKIT_MODEL_HOME", "~/.cache/trankit-alsi"),
+      "alsi-fr.trankit"
+    )
+  }
+  if (!utils::file_test("-f", model)) {
+    stop("parse_text | Trankit model file not found at: ", model,
+         "\nThe trankit_native backend needs a .trankit file.", call. = FALSE)
+  }
+  if (!requireNamespace("trankitnative", quietly = TRUE)) {
+    stop("parse_text | The trankit_native backend needs the R package ",
+         "'trankitnative'. Install it from its source folder.", call. = FALSE)
+  }
+  path <- normalizePath(model)
+  key <- paste(path, file.mtime(path))
+  if (!identical(.alsi_trankit_native$key, key)) {
+    .alsi_trankit_native$model <- trankitnative::trankit_load_model(path)
+    .alsi_trankit_native$key <- key
+  }
+  return(.alsi_trankit_native$model)
+}
+
+#' Parse Text with Trankit, without Python
+#'
+#' @param txt,show_progress,chunk_size See \code{\link{parse_text}}.
+#' @param trankit_model Path to a \code{.trankit} file, or NULL for the default.
+#' @returns The same \code{data.table} as \code{.parse_text_trankit}.
+#' @keywords internal
+.parse_text_trankit_native <- function(txt, trankit_model, show_progress,
+                                       chunk_size = 50L) {
+  txt_dt <- .parse_text_input(txt)
+  n <- nrow(txt_dt)
+  if (n == 0L) return(data.table())
+  model <- .load_trankit_native(trankit_model)
+
+  pb <- NULL
+  if (show_progress) {
+    message("parse_text (trankit_native) | ", n, " text(s) to process")
+    if (n > 1L) {
+      pb <- utils::txtProgressBar(min = 0, max = n, style = 3)
+      on.exit(close(pb), add = TRUE)
+    }
+  }
+
+  chunks <- split(seq_len(n), ceiling(seq_len(n) / chunk_size))
+  rows <- vector("list", length(chunks))
+  for (i in seq_along(chunks)) {
+    idx <- chunks[[i]]
+    rows[[i]] <- trankitnative::trankit_parse(
+      model, as.character(txt_dt$text[idx]), doc_id = txt_dt$doc_id[idx])
+    if (!is.null(pb)) utils::setTxtProgressBar(pb, idx[length(idx)])
+  }
+  dt <- data.table::rbindlist(rows)
+  if (nrow(dt) == 0L) return(data.table())
+  dt[, c("start", "end", "contraction") := NULL]
+  return(.format_trankit_rows(dt))
 }
 
 # Forms that stand in for copular être while a sentence is reparsed. Ported from
