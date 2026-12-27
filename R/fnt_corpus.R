@@ -200,9 +200,10 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'   model \code{"alsi-fr"}, fetched once from the ALSI GitHub release. A
 #'   released model name, or the path to a local model directory (the folder
 #'   containing \code{<embedding>/<category>/}, see \code{trankit_embedding}).
-#'   For \code{"trankit_native"}, the path to a \code{.trankit} file, or NULL for
-#'   \code{alsi-fr.trankit} in \code{$TRANKIT_MODEL_HOME} or
-#'   \code{~/.cache/trankit-alsi}. Ignored by the other backends.
+#'   For \code{"trankit_native"}, a model name such as \code{"alsi-fr"} (the
+#'   default), looked up as \code{alsi-fr.trankit} in \code{$TRANKIT_MODEL_HOME}
+#'   or \code{~/.cache/trankit-alsi}, or the path to a \code{.trankit} file.
+#'   Ignored by the other backends.
 #' @param trankit_category Category name used when training the Trankit model.
 #'   Default \code{"customized-mwt"}. Not used by \code{"trankit_native"}.
 #' @param trankit_gpu Logical; use GPU for Trankit inference. Default FALSE.
@@ -669,17 +670,18 @@ parse_text <- function(txt,
 
 #' Load a Packed Trankit Model, Once per Session
 #'
-#' @param model Path to a \code{.trankit} file, or NULL for
-#'   \code{alsi-fr.trankit} in \code{$TRANKIT_MODEL_HOME} or
-#'   \code{~/.cache/trankit-alsi}, the folder used by the Python backend.
+#' @param model Path to a \code{.trankit} file, or the name of one, without its
+#'   extension, in \code{$TRANKIT_MODEL_HOME} or \code{~/.cache/trankit-alsi},
+#'   the folder used by the Python backend. NULL means \code{"alsi-fr"}.
 #' @returns A model from \code{trankitnative::trankit_load_model}. The last one
 #'   is kept in memory until another file, or a newer version of it, is asked for.
 #' @keywords internal
 .load_trankit_native <- function(model) {
-  if (is.null(model)) {
+  if (is.null(model)) model <- "alsi-fr"
+  if (!grepl("[/\\\\]|\\.trankit$", model)) {
     model <- file.path(
       Sys.getenv("TRANKIT_MODEL_HOME", "~/.cache/trankit-alsi"),
-      "alsi-fr.trankit"
+      paste0(model, ".trankit")
     )
   }
   if (!utils::file_test("-f", model)) {
@@ -702,7 +704,7 @@ parse_text <- function(txt,
 #' Parse Text with Trankit, without Python
 #'
 #' @param txt,show_progress,chunk_size See \code{\link{parse_text}}.
-#' @param trankit_model Path to a \code{.trankit} file, or NULL for the default.
+#' @param trankit_model See \code{.load_trankit_native}.
 #' @returns The same \code{data.table} as \code{.parse_text_trankit}.
 #' @keywords internal
 .parse_text_trankit_native <- function(txt, trankit_model, show_progress,

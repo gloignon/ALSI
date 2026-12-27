@@ -25,6 +25,8 @@ test_that("trankit_native: input errors are reported before loading a model", {
                "duplicate doc_id")
   expect_error(parse_native(TEXTS, trankit_model = "/no/such.trankit"),
                "model file not found at")
+  expect_error(parse_native(TEXTS, trankit_model = "no-such-model"),
+               "no-such-model.trankit")
   # A folder is a Python checkpoint, not a packed model.
   expect_error(parse_native(TEXTS, trankit_model = tempdir()),
                "model file not found at")
@@ -56,6 +58,15 @@ test_that("trankit_native: gives words, lemmas and the ALSI copula tree", {
   ud <- parse_native(TEXTS, reparse_copulas = FALSE)
   expect_identical(ud$dep_rel, dt$ud_dep_rel)
   expect_identical(ud$head_token_id, dt$ud_head_token_id)
+})
+
+test_that("trankit_native: a model can be given by name or by path", {
+  skip_without_native()
+  home <- Sys.getenv("TRANKIT_MODEL_HOME", "~/.cache/trankit-alsi")
+  by_path <- parse_native(TEXTS,
+                          trankit_model = file.path(home, "alsi-fr.trankit"))
+  expect_equal(parse_native(TEXTS, trankit_model = "alsi-fr"), by_path)
+  expect_equal(parse_native(TEXTS), by_path)
 })
 
 test_that("trankit_native: chunks, data.frames and empty input", {

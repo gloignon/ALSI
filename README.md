@@ -68,7 +68,8 @@ and its encoder on first use. When passing a local model directory, set
 `parse_text(texts, backend = "trankit_native")` runs the same model without Python
 and returns the same table. It needs the R package `trankitnative` and the model
 file `alsi-fr.trankit`, in `~/.cache/trankit-alsi/` or given as `trankit_model`.
-Neither is published yet.
+Neither is published yet. Trankit models trained on other CamemBERT or XLM-R
+encoders work too, once converted with the scripts of that package.
 
 ## French model benchmarks
 
