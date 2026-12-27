@@ -92,6 +92,10 @@ dt_trankit <- parse_text(example_texts, backend = "trankit")
 
 print(dt_trankit[, .(doc_id, token_id, token, lemma, upos, dep_rel, head_token_id)])
 
+# The same model also runs without Python, if the trankitnative package and
+# its model file are installed. The table is the same:
+# dt_native <- parse_text(example_texts, backend = "trankit_native")
+
 
 # 5) Compare all three backends side by side ----
 #

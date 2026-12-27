@@ -144,8 +144,10 @@ features$pos_surprisal_nn <- pos_surprisal_nn(
 #      arcs, scored with the distributed model (PUNCT/SYM excluded). Stupid
 #      Backoff handles the sparser triple space.
 deprel_model <- readRDS("models/deprel_trigram_fr_gsd_alsi.Rds")
+# The model was trained on standard UD trees, where copular être is not a head.
+dt_ud_tree <- restore_ud_tree(features$parsed_corpus)
 features$deprel_surprisal <- deprel_surprisal(
-  features$parsed_corpus, deprel_model,
+  dt_ud_tree, deprel_model,
   exclude_pos   = c("PUNCT", "SYM"),
   backoff_scale = 0.4
 )
@@ -155,7 +157,7 @@ features$deprel_surprisal <- deprel_surprisal(
 #      attachment label is. Built from the same counts as the deprel model.
 attach_model <- readRDS("models/attach_trigram_fr_gsd_alsi.Rds")
 features$attach_surprisal <- attach_surprisal(
-  features$parsed_corpus, attach_model,
+  dt_ud_tree, attach_model,
   exclude_pos   = c("PUNCT", "SYM"),
   backoff_scale = 0.4
 )

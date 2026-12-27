@@ -50,9 +50,11 @@ We do not redistribute these databases. Download your own copy with `alsi_setup_
 
 ## Parser/taggers
 
-By default, ALSI uses a Universal Dependency based model, with a custom model of the French language. spaCy and trankit are also available. Our custom French models are trained on the French-GSD treebank, slightly modified so that AUX tags refer only to actual auxiliary verb, as proposed by Duran et al. (2021). They will therefore produce what we consider to be a more sensible tagging and an appropriate use of the AUX tag, e.g.:
+By default, ALSI uses a Universal Dependency based model, with a custom model of the French language. spaCy and Trankit are also available. Our custom French models are trained on the French-GSD treebank, slightly modified so that AUX tags refer only to actual auxiliary verb, as proposed by Duran et al. (2021). They will therefore produce what we consider to be a more sensible tagging and an appropriate use of the AUX tag, e.g.:
 -    ALSI/ISLA custom model: "Le (DET) chat (NOUN) est (VERB) gris (ADJ). Il (PRON) est (AUX) parti (VERB)." The copula "est" is tagged as VERB. The auxiliary "est" in the second sentence is also correctly tagged as AUX.
 -    Official model: "Le (DET) chat (NOUN) est (AUX) gris (ADJ).  Il (PRON) est (AUX) parti (VERB)." Both "est" are tagged as AUX, which is confusing for languages that have actual auxiliary verbs.
+
+`parse_text()` also makes copular *être* the head of its clause, for every backend, so that "Il est gris" has the same tree as "Il semble gris". The models themselves output the standard tree. Sentences with a copula are parsed a second time with a form of *paraître* or *sembler* in its place. Use `reparse_copulas = FALSE` to keep the standard tree. It is also kept in `ud_head_token_id` and `ud_dep_rel`.
 
 Note that you can swap our models with the official ones or with your own. This enables to use the toolkit for English, for which most features will work natively.
 
@@ -62,6 +64,12 @@ ALSI uses its Trankit fork and downloads the CamemBERT-based
 [`alsi-fr` model](https://github.com/gloignon/ALSI/releases/tag/models-v1)
 and its encoder on first use. When passing a local model directory, set
 `trankit_embedding` to the encoder used to train that model.
+
+`parse_text(texts, backend = "trankit_native")` runs the same model without Python
+and returns the same table. It needs the R package `trankitnative` and the model
+file `alsi-fr.trankit`, in `~/.cache/trankit-alsi/` or given as `trankit_model`.
+Neither is published yet. Trankit models trained on other CamemBERT or XLM-R
+encoders work too, once converted with the scripts of that package.
 
 ## French model benchmarks
 
@@ -89,7 +97,7 @@ and parser with sentence boundaries and word segmentation supplied.
 
 | Model | UPOS | Lemma | UAS | LAS |
 |---|---:|---:|---:|---:|
-| **ALSI Trankit v2** (CamemBERT-base) | 98.70 | 97.16 | 96.06 | 93.96 |
+| **ALSI Trankit v2** (CamemBERT-base) | 98.70 | 98.79 | 96.06 | 93.96 |
 
 ### Legacy spaCy and UDPipe evaluations
 
