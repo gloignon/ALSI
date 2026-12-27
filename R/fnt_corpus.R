@@ -429,7 +429,7 @@ parse_text <- function(txt,
 .alsi_py_state <- new.env(parent = emptyenv())
 
 # The ALSI fork supplies CamemBERT support and the released model registry.
-.alsi_trankit_fork_ref <- "ee1cea14d2fd56d2b3603a260c073bdf4ed5b004"
+.alsi_trankit_fork_ref <- "6f013eab37e7d67a857fce79ce1780cde36439e8"
 #' Identify the ALSI Trankit Python dependency
 #'
 #' @returns A Python requirement string for the pinned fork or local checkout.

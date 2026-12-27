@@ -91,7 +91,7 @@ and parser with sentence boundaries and word segmentation supplied.
 
 | Model | UPOS | Lemma | UAS | LAS |
 |---|---:|---:|---:|---:|
-| **ALSI Trankit v2** (CamemBERT-base) | 98.70 | 97.16 | 96.06 | 93.96 |
+| **ALSI Trankit v2** (CamemBERT-base) | 98.70 | 98.79 | 96.06 | 93.96 |
 
 ### Legacy spaCy and UDPipe evaluations
 
