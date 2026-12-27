@@ -20,7 +20,7 @@
 #     with a warning.
 #
 # Prerequisites:
-#   R packages : data.table, udpipe, tidyverse, utf8, zoo, future,
+#   R packages : data.table, udpipefast, tidyverse, utf8, zoo, future,
 #                future.apply, reticulate, effsize
 #   Models     : models/french_gsd-remix_3.udpipe
 #                models/pos_trigram_fr_gsd_alsi.Rds
@@ -35,7 +35,7 @@
 # ---------------------------------------------------------------------------
 
 library(data.table)
-library(udpipe)
+library(udpipefast)
 library(tidyverse)
 library(utf8)
 library(zoo)

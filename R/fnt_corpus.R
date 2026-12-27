@@ -2,7 +2,7 @@
 library(data.table)
 library(tidyverse)
 library(utf8)
-library(udpipe)
+library(udpipefast)
 
 
 #' Build a Corpus from Text Files
@@ -326,7 +326,7 @@ parse_text <- function(txt,
   chunks <- lapply(idx, function(i) txt_dt[i, , drop = FALSE])
   
   worker_parse <- function(chunk, model_path) {
-    parsed <- udpipe::udpipe(x = chunk, object = .cached_udpipe_model(model_path),
+    parsed <- udpipefast::udpipe(x = chunk, object = .cached_udpipe_model(model_path),
                              trace = FALSE, parser = parser)
     data.table::as.data.table(parsed)
   }
@@ -866,7 +866,7 @@ reparse_copular_etre <- function(dt, reparser) {
     identical(normalizePath(cached$file, mustWork = FALSE),
               normalizePath(path, mustWork = FALSE))
   if (!same) {
-    cached <- udpipe::udpipe_load_model(file = path)
+    cached <- udpipefast::udpipe_load_model(file = path)
     assign(".udpipe_model", cached, envir = .GlobalEnv)
   }
   return(cached)
@@ -886,7 +886,7 @@ reparse_copular_etre <- function(dt, reparser) {
                    "_", "_", "_", "_", sep = "\t")
 
     parse_one <- function(idx) {
-      ann <- udpipe::udpipe_annotate(
+      ann <- udpipefast::udpipe_annotate(
         model, x = paste0(paste(lines[idx], collapse = "\n"), "\n\n"),
         tokenizer = "conllu", tagger = "none", parser = "default")
       out <- strsplit(ann$conllu, "\n", fixed = TRUE)[[1L]]

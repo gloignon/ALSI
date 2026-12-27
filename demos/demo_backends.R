@@ -21,7 +21,7 @@
 # Last update: 2026-05-27
 #
 library(data.table)
-library(udpipe)
+library(udpipefast)
 
 source("R/fnt_corpus.R", encoding = "UTF-8")
 source("R/fnt_setup.R", encoding = "UTF-8")

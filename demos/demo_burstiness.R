@@ -15,7 +15,7 @@
 #   Goh & Barabási (2008), Europhys Lett 81: 48002 (within-document B statistic)
 #
 library(data.table)
-library(udpipe)
+library(udpipefast)
 library(tidyverse)
 
 source("R/fnt_corpus.R",     encoding = "UTF-8")

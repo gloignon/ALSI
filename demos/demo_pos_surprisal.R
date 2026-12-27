@@ -38,7 +38,7 @@
 # 1) Setup ----
 
 library(tidyverse)
-library(udpipe)
+library(udpipefast)
 library(data.table)
 
 source("R/fnt_pos_surprisal.R",    encoding = "UTF-8")

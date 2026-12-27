@@ -36,7 +36,7 @@
 library(tidyverse)
 library(data.table)
 library(reticulate)  # bridges R and Python
-library(udpipe)
+library(udpipefast)
 
 # py_require() automatically installs the listed Python packages if they are
 # not already present. You do not need to manage a virtual environment manually.

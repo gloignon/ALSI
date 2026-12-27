@@ -21,7 +21,7 @@
 # Last update: 2026-03-24
 
 library(data.table)  # fast data frames — used throughout ALSI
-library(udpipe)      # interface to the UDPipe parser
+library(udpipefast)  # interface to the UDPipe parser
 
 source("R/fnt_corpus.R", encoding = "UTF-8")
 source("R/fnt_setup.R", encoding = "UTF-8")

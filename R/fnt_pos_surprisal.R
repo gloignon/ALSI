@@ -48,7 +48,7 @@ prepare_pos_model <- function(pos_ngrams) {
 #' Score POS surprisal and entropy on a parsed corpus
 #'
 #' Given a corpus data.table (one row per token, as returned by
-#' \code{udpipe::udpipe_annotate} coerced via \code{setDT()}) and a POS
+#' \code{udpipefast::udpipe_annotate} coerced via \code{setDT()}) and a POS
 #' trigram model from \code{prepare_pos_model()}, computes token-, sentence-,
 #' and document-level surprisal, entropy, and entropy reduction.
 #'

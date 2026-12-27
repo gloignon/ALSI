@@ -27,7 +27,7 @@
 
 library(data.table)
 library(tidyverse)
-library(udpipe)
+library(udpipefast)
 
 source("R/fnt_heights.R", encoding = "UTF-8")
 
