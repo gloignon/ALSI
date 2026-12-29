@@ -101,6 +101,28 @@ given to the parsers already split), with our dictionary:
 | UDPipe `french_gsd-remix_3` | 250 → 233 | 109 → 79 | 81.21 → 81.40 |
 | Trankit `alsi-fr` | not changed | 88 → 61 | not changed |
 
+### Optional coordination scoring
+
+The experimental scorer revisits the heads of predicted `conj` words after dictionary
+correction and copula reparsing. It requires `digest` and the matching December 27
+French ALSI UDPipe checkpoint. The bundled weights are tied to that model by SHA-256.
+
+```r
+parse_text(texts, backend = "udpipe",
+           ud_model = "models/fr_gsd_alsi_20261227_075156.udpipe",
+           coordination_scorer = "R/coordination-v1.rds")
+```
+
+With scoring enabled, `pre_coordination_head_token_id` records heads immediately
+before the scorer runs. Existing `ud_head_token_id` and `ud_dep_rel` keep their
+usual meaning. The scorer leaves labels and copular predicate attachments intact
+and rejects changes that would introduce cycles. The default is `NULL`.
+
+In raw-text experiments with the French lexicon, coordination LAS rose from
+65.10% to 71.14% on GSD and from 58.06% to 65.30% on Sequoia. The benchmark
+used one sentence per document. Results are exploratory because earlier error
+analysis used both corpora.
+
 ## French model benchmarks
 
 ### Sentence segmentation on running text

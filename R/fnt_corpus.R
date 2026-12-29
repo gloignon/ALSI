@@ -4,6 +4,14 @@ library(tidyverse)
 library(utf8)
 library(udpipefast)
 
+# Resolve the optional scorer relative to this script, even when sourced
+# from a different working directory.
+.coordination_script <- local({
+  files <- unlist(lapply(sys.frames(), function(frame) frame$ofile), use.names = FALSE)
+  files <- files[basename(files) == "fnt_corpus.R"]
+  path <- if (length(files)) tail(files, 1L) else "R/fnt_corpus.R"
+  file.path(dirname(normalizePath(path, mustWork = FALSE)), "coordination-predict.R")
+})
 
 #' Build a Corpus from Text Files
 #'
@@ -227,6 +235,10 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'   \emph{veuiller} for \emph{vouloir}. With \code{"udpipe"}, part-of-speech
 #'   tags are corrected first and the sentences concerned are parsed again. See
 #'   \code{.correct_tags} and \code{.correct_lemmas} for the rules.
+#' @param coordination_scorer Optional path to a versioned RDS scorer for
+#'   UDPipe dependency parsing. Applied after dictionary and copula corrections.
+#'   The model must match the scorer's SHA-256 fingerprint. When enabled,
+#'   \code{pre_coordination_head_token_id} records the head before scoring.
 #' @returns A \code{data.table} in CoNLL-U format (one row per token). With
 #'   \code{reparse_copulas = TRUE}, \code{ud_head_token_id} and
 #'   \code{ud_dep_rel} hold the parser's original tree. With a \code{lexicon},
@@ -248,9 +260,22 @@ parse_text <- function(txt,
                        parser           = "default",
                        reparse_copulas  = TRUE,
                        trankit_embedding = "xlm-roberta-base",
-                       lexicon          = NULL) {
+                       lexicon          = NULL,
+                       coordination_scorer = NULL) {
 
   backend <- match.arg(backend)
+  if (!is.null(coordination_scorer)) {
+    if (backend != "udpipe" || identical(parser, "none")) {
+      stop("parse_text | coordination_scorer requires UDPipe dependency parsing.", call. = FALSE)
+    }
+    if (!is.character(coordination_scorer) || length(coordination_scorer) != 1L ||
+        is.na(coordination_scorer) || !file.exists(coordination_scorer)) {
+      stop("parse_text | coordination_scorer must be an existing RDS file.", call. = FALSE)
+    }
+    scorer <- readRDS(coordination_scorer)
+    scoring <- new.env(parent = environment(parse_text))
+    sys.source(.coordination_script, envir = scoring)
+  }
   if (!is.null(lexicon) && !backend %in% c("udpipe", "trankit_native")) {
     stop("parse_text | lexicon only works with the backends \"udpipe\" and ",
          "\"trankit_native\".", call. = FALSE)
@@ -369,8 +394,15 @@ parse_text <- function(txt,
         result, lexicon, fix_tags = TRUE,
         reparser = if (parser != "none") .udpipe_reparser(ud_model))
     }
-    if (!reparse_copulas) return(result)
-    return(reparse_copular_etre(result, .udpipe_reparser(ud_model)))
+    if (reparse_copulas) {
+      result <- reparse_copular_etre(result, .udpipe_reparser(ud_model))
+    }
+    if (!is.null(coordination_scorer)) {
+      original_heads <- result$head_token_id
+      result <- scoring$score_coordination(result, scorer, ud_model)
+      result[, pre_coordination_head_token_id := original_heads]
+    }
+    return(result)
   }
 
   if (n_cores <= 1 || length(chunks) == 1) {
