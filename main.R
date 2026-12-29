@@ -78,6 +78,9 @@ features <- list(parsed_corpus = dt_parsed_edit)
 
 # 4) Load lexical frequency databases
 dt_eqol    <- readRDS("lexical_dbs/dt_eqol.Rds")
+# fetch_eqol.R stores the word form as `word` and EQOL's frequency per million as
+# `acq_grade`.
+setnames(dt_eqol, c("word", "acq_grade"), c("token", "freq_u"))
 dt_franqus <- readRDS("lexical_dbs/dt_franqus.rds")
 dt_manulex <- readRDS("lexical_dbs/dt_manulex_token.Rds")
 dt_flelex  <- readRDS("lexical_dbs/dt_corpus_flelex.Rds")
@@ -176,6 +179,21 @@ features$burstiness <- burstiness_doc_features(features$parsed_corpus)
 # reticulate::py_require() manages the Python environment automatically.
 # If Python is not installed on this machine these sections are skipped.
 
+# data.table and torch each load their own OpenMP runtime. With several threads,
+# R can crash or hang while loading the models.
+Sys.setenv(OMP_NUM_THREADS = "1")
+
+# Declare the packages before anything starts Python: reticulate refuses changes
+# to them afterwards.
+reticulate::py_require(c(
+  "transformers>=4.41,<5",
+  "torch",
+  "tokenizers",
+  "sentence-transformers",
+  "numpy",
+  "scipy"
+))
+
 if (!reticulate::py_available(initialize = TRUE)) {
   warning(
     "Python not available — skipping sections 14-15 ",
@@ -185,14 +203,6 @@ if (!reticulate::py_available(initialize = TRUE)) {
 } else {
 
   library(reticulate)
-  py_require(c(
-    "transformers>=4.41,<5",
-    "torch",
-    "tokenizers",
-    "sentence-transformers",
-    "numpy",
-    "scipy"
-  ))
 
   # 14) Embeddings and embedding coherence ----
   features$embeddings <- corpus_embeddings(
