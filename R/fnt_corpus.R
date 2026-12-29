@@ -218,9 +218,21 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #' @param reparse_copulas Logical; if TRUE (default), copular \emph{être} heads
 #'   its clause, as \emph{sembler} does. Applies to every backend. See
 #'   \code{\link{reparse_copular_etre}}.
+#' @param lexicon Dictionary used to correct words that the parser analyses in a
+#'   way the dictionary does not allow. Only for \code{backend = "udpipe"} and
+#'   \code{"trankit_native"}. The path to an \code{.rds} file, or a data.frame,
+#'   with one row per reading of a word and the columns \code{form},
+#'   \code{lemma}, \code{upos} and, if available, \code{feats}. Default
+#'   \code{NULL}: no correction. Both backends correct lemmas, such as
+#'   \emph{veuiller} for \emph{vouloir}. With \code{"udpipe"}, part-of-speech
+#'   tags are corrected first and the sentences concerned are parsed again. See
+#'   \code{.correct_tags} and \code{.correct_lemmas} for the rules.
 #' @returns A \code{data.table} in CoNLL-U format (one row per token). With
 #'   \code{reparse_copulas = TRUE}, \code{ud_head_token_id} and
-#'   \code{ud_dep_rel} hold the parser's original tree.
+#'   \code{ud_dep_rel} hold the parser's original tree. With a \code{lexicon},
+#'   \code{model_lemma} holds the parser's original lemma and, for
+#'   \code{"udpipe"}, \code{model_upos} and \code{model_feats} its original tag
+#'   and features. The original tree of a sentence parsed again is not kept.
 parse_text <- function(txt,
                        backend          = c("udpipe", "spacy", "trankit",
                                         "trankit_native"),
@@ -235,9 +247,15 @@ parse_text <- function(txt,
                        future_plan      = NULL,
                        parser           = "default",
                        reparse_copulas  = TRUE,
-                       trankit_embedding = "xlm-roberta-base") {
+                       trankit_embedding = "xlm-roberta-base",
+                       lexicon          = NULL) {
 
   backend <- match.arg(backend)
+  if (!is.null(lexicon) && !backend %in% c("udpipe", "trankit_native")) {
+    stop("parse_text | lexicon only works with the backends \"udpipe\" and ",
+         "\"trankit_native\".", call. = FALSE)
+  }
+  lexicon <- .load_parse_lexicon(lexicon)
 
   if (backend %in% c("trankit", "trankit_native")) {
     parse_trankit <- function(x, progress) {
@@ -255,6 +273,7 @@ parse_text <- function(txt,
       )
     }
     result <- parse_trankit(txt, show_progress)
+    if (!is.null(lexicon)) result <- .apply_lexicon(result, lexicon)
     if (reparse_copulas) {
       result <- reparse_copular_etre(
         result, .text_reparser(function(x) parse_trankit(x, FALSE)))
@@ -344,13 +363,18 @@ parse_text <- function(txt,
     data.table::rbindlist(res, use.names = TRUE, fill = TRUE)
   }
   
-  convert_copulas <- function(result) {
+  finish_parse <- function(result) {
+    if (!is.null(lexicon)) {
+      result <- .apply_lexicon(
+        result, lexicon, fix_tags = TRUE,
+        reparser = if (parser != "none") .udpipe_reparser(ud_model))
+    }
     if (!reparse_copulas) return(result)
     return(reparse_copular_etre(result, .udpipe_reparser(ud_model)))
   }
 
   if (n_cores <= 1 || length(chunks) == 1) {
-    return(convert_copulas(parse_sequential()))
+    return(finish_parse(parse_sequential()))
   }
   
   n_cores <- min(n_cores, length(chunks))
@@ -360,7 +384,7 @@ parse_text <- function(txt,
     if (show_progress) {
       message("parse_text | future/future.apply not available, falling back to sequential")
     }
-    return(convert_copulas(parse_sequential()))
+    return(finish_parse(parse_sequential()))
   }
   
   safe_worker <- function(chunk, model_path) {
@@ -383,7 +407,7 @@ parse_text <- function(txt,
     }
   } else {
     if (inherits(old_plan, "sequential") || inherits(old_plan, "SequentialFuture")) {
-      return(convert_copulas(parse_sequential()))
+      return(finish_parse(parse_sequential()))
     }
     if (future::supportsMulticore()) {
       future::plan(future::multicore, workers = n_cores)
@@ -424,7 +448,7 @@ parse_text <- function(txt,
 
   result <- data.table::rbindlist(res, use.names = TRUE, fill = TRUE)
 
-  return(convert_copulas(result))
+  return(finish_parse(result))
 }
 
 # ── Shared Python setup ───────────────────────────────────────────────────────
@@ -735,6 +759,186 @@ parse_text <- function(txt,
   if (nrow(dt) == 0L) return(data.table())
   dt[, c("start", "end", "contraction") := NULL]
   return(.format_trankit_rows(dt))
+}
+
+# ── Corrections with a dictionary ─────────────────────────────────────────────
+
+.alsi_lexicon <- new.env(parent = emptyenv())
+
+# Names, numbers, punctuation and symbols are open lists: never corrected.
+.lexicon_skip_upos <- c("PROPN", "X", "NUM", "SYM", "PUNCT")
+.lexicon_verb_feats <- c("VerbForm", "Tense", "Mood")
+
+# Case and the two apostrophes do not distinguish words.
+.lexicon_key <- function(x) gsub("\u2019", "'", tolower(x), fixed = TRUE)
+
+# Values of VerbForm, Tense and Mood, NA when absent.
+.lexicon_verb_values <- function(feats) {
+  values <- unique(feats)
+  found <- lapply(.lexicon_verb_feats, function(name) {
+    pattern <- paste0("^(?:.*\\|)?", name, "=([^|]*).*$")
+    ifelse(grepl(pattern, values, perl = TRUE),
+           sub(pattern, "\\1", values, perl = TRUE), NA_character_)
+  })
+  row <- match(feats, values)
+  return(data.table::setnames(data.table::as.data.table(
+    lapply(found, function(x) x[row])), .lexicon_verb_feats))
+}
+
+#' Load a Dictionary, Once per Session for a File
+#'
+#' @param lexicon See \code{\link{parse_text}}.
+#' @returns NULL, or a list with \code{readings} (one row per reading) and
+#'   \code{single_tag} (the words with one possible tag). The last file is kept
+#'   in memory until another one, or a newer version of it, is asked for.
+#' @keywords internal
+.load_parse_lexicon <- function(lexicon) {
+  if (is.null(lexicon)) return(NULL)
+  if (is.data.frame(lexicon)) return(.prepare_lexicon(lexicon))
+  if (!is.character(lexicon) || length(lexicon) != 1L || is.na(lexicon)) {
+    stop("parse_text | lexicon must be a data.frame or the path to an .rds file.",
+         call. = FALSE)
+  }
+  if (!utils::file_test("-f", lexicon)) {
+    stop("parse_text | Dictionary not found at: ", lexicon, call. = FALSE)
+  }
+  path <- normalizePath(lexicon)
+  key <- paste(path, file.mtime(path))
+  if (!identical(.alsi_lexicon$key, key)) {
+    .alsi_lexicon$lexicon <- .prepare_lexicon(readRDS(path))
+    .alsi_lexicon$key <- key
+  }
+  return(.alsi_lexicon$lexicon)
+}
+
+.prepare_lexicon <- function(x) {
+  needed <- c("form", "lemma", "upos")
+  if (!is.data.frame(x) || !all(needed %in% names(x))) {
+    stop("parse_text | lexicon must have the columns form, lemma and upos.",
+         call. = FALSE)
+  }
+  x <- as.data.table(x)
+  if (!"feats" %in% names(x)) x[, feats := NA_character_]
+  if (anyNA(x$form) || anyNA(x$lemma) || anyNA(x$upos)) {
+    stop("parse_text | form, lemma and upos of the lexicon must not be missing.",
+         call. = FALSE)
+  }
+  readings <- unique(x[, .(form = .lexicon_key(form), upos = as.character(upos),
+                           right = .lexicon_key(lemma), feats = as.character(feats))])
+  readings[, (.lexicon_verb_feats) := .lexicon_verb_values(feats)]
+
+  tags <- unique(readings[, .(form, upos, feats)])
+  one <- tags[, .(n_upos = uniqueN(upos), n_feats = uniqueN(feats),
+                  upos = upos[1L], feats = feats[1L]), by = form]
+  one <- one[n_upos == 1L & !upos %in% .lexicon_skip_upos]
+  one[n_feats > 1L, feats := NA_character_]
+  return(list(readings = readings, single_tag = one[, .(form, upos, feats)]))
+}
+
+#' Correct Impossible Part-of-Speech Tags
+#'
+#' A word takes the tag of the dictionary if the dictionary lists the word with
+#' a single, different tag. Its features become those of the dictionary, or NA
+#' if several are possible, and its \code{xpos} becomes NA. Names, numbers,
+#' punctuation, symbols and words tagged \code{X} keep their tag, and no word
+#' takes one of these tags.
+#'
+#' @param dt Parsed table, modified by reference.
+#' @param lexicon Output of \code{.load_parse_lexicon}.
+#' @returns The rows changed.
+#' @keywords internal
+.correct_tags <- function(dt, lexicon) {
+  found <- match(.lexicon_key(dt$token), lexicon$single_tag$form)
+  rows <- which(!is.na(found) & !is.na(dt$upos) &
+                  !dt$upos %in% .lexicon_skip_upos &
+                  dt$upos != lexicon$single_tag$upos[found])
+  if (length(rows) > 0L) {
+    dt[rows, `:=`(upos  = lexicon$single_tag$upos[found[rows]],
+                  feats = lexicon$single_tag$feats[found[rows]],
+                  xpos  = NA_character_)]
+  }
+  return(rows)
+}
+
+#' Correct Lemmas That the Dictionary Does Not Allow
+#'
+#' A lemma is replaced if the dictionary has the word with this tag, but not
+#' with this lemma, and a single other lemma fits. \code{VerbForm},
+#' \code{Tense} and \code{Mood} must agree when both sides give them. Names,
+#' numbers, punctuation, symbols, words tagged \code{X} and pronouns in
+#' \emph{-même} are never changed. Same rule as
+#' \code{trankitnative::trankit_lexicon}.
+#'
+#' @inheritParams .correct_tags
+#' @returns The rows changed.
+#' @keywords internal
+.correct_lemmas <- function(dt, lexicon) {
+  words <- dt[, .(row = .I, form = .lexicon_key(token), upos,
+                  lemma = .lexicon_key(lemma), feats)]
+  words <- words[!is.na(upos) & !upos %in% .lexicon_skip_upos &
+                   !grepl("-m\u00eames?$", form)]
+  words <- words[!lexicon$readings, on = c("form", "upos", "lemma" = "right")]
+  words <- words[, c(.(row = row, form = form, upos = upos),
+                     .lexicon_verb_values(feats))]
+  options <- lexicon$readings[words, on = c("form", "upos"), nomatch = NULL,
+                              allow.cartesian = TRUE]
+  if (nrow(options) == 0L) return(integer())
+  fits <- rep(TRUE, nrow(options))
+  for (name in .lexicon_verb_feats) {
+    ours <- options[[name]]
+    theirs <- options[[paste0("i.", name)]]
+    fits <- fits & (is.na(ours) | is.na(theirs) | ours == theirs)
+  }
+  choice <- unique(options[fits, .(row, right)])
+  choice <- choice[!row %in% row[duplicated(row)]]
+  dt[choice$row, lemma := choice$right]
+  return(choice$row)
+}
+
+#' Correct a Parsed Table with a Dictionary
+#'
+#' @param dt Parsed table.
+#' @param lexicon Output of \code{.load_parse_lexicon}.
+#' @param fix_tags Logical; also correct tags, before lemmas.
+#' @param reparser NULL, or a function that parses given tokens and tags, such
+#'   as \code{.udpipe_reparser}. Used for the sentences with a corrected tag.
+#' @returns A corrected copy of \code{dt}, with the original values in
+#'   \code{model_lemma} and, with \code{fix_tags}, \code{model_upos} and
+#'   \code{model_feats}.
+#' @keywords internal
+.apply_lexicon <- function(dt, lexicon, fix_tags = FALSE, reparser = NULL) {
+  dt <- copy(as.data.table(dt))
+  if (nrow(dt) == 0L) return(dt)
+  dt[, model_lemma := lemma]
+  if (fix_tags) {
+    dt[, `:=`(model_upos = upos, model_feats = feats)]
+    changed <- .correct_tags(dt, lexicon)
+    if (length(changed) > 0L && !is.null(reparser)) {
+      dt <- .reparse_sentences(dt, changed, reparser)
+    }
+  }
+  .correct_lemmas(dt, lexicon)
+  return(dt[])
+}
+
+# Parses again the sentences of the given rows, from their current tags.
+.reparse_sentences <- function(dt, rows, reparser) {
+  dt[, .sent := .GRP, by = .(doc_id, paragraph_id, sentence_id)]
+  # Contracted words (du = de + le) have no head and are left untouched.
+  old <- dt[, .row := .I][.sent %in% unique(.sent[rows]) & !is.na(head_token_id) &
+                            !grepl("[-.]", token_id)]
+  new <- as.data.table(reparser(old))
+  if (nrow(new) != nrow(old) || !identical(new$.sent, old$.sent) ||
+      !identical(new$token, old$token)) {
+    stop("parse_text | The sentences with a corrected tag could not be parsed again.",
+         call. = FALSE)
+  }
+  dt[old$.row, `:=`(
+    head_token_id = methods::as(new$head_token_id, class(dt$head_token_id)[1L]),
+    dep_rel       = new$dep_rel
+  )]
+  dt[, c(".row", ".sent") := NULL]
+  return(dt)
 }
 
 # Forms that stand in for copular être while a sentence is reparsed. Ported from

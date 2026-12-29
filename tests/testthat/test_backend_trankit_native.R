@@ -76,3 +76,48 @@ test_that("trankit_native: chunks, data.frames and empty input", {
   expect_equal(nrow(parse_native(df[0, ])), 0L)
   expect_equal(nrow(parse_native(c(a = "", b = " "))), 0L)
 })
+
+LEXICON <- data.frame(
+  form  = c("veuillez", "municipales"),
+  lemma = c("vouloir", "municipal"),
+  upos  = c("VERB", "ADJ"),
+  feats = c("Mood=Imp|Tense=Pres|VerbForm=Fin", "Gender=Fem|Number=Plur")
+)
+
+test_that("trankit_native: a dictionary corrects lemmas and nothing else", {
+  skip_without_native()
+  texts <- c(a = "Veuillez attendre les \u00e9lections municipales. Le chat est gris.",
+             TEXTS)
+  plain <- parse_native(texts)
+  fixed <- parse_native(texts, lexicon = LEXICON, chunk_size = 1L)
+
+  expect_identical(fixed$model_lemma, plain$lemma)
+  same <- setdiff(names(plain), "lemma")
+  expect_equal(fixed[, ..same], plain[, ..same])
+  changed <- fixed[lemma != model_lemma]
+  expect_identical(changed$token, c("Veuillez", "municipales"))
+  expect_identical(changed$lemma, c("vouloir", "municipal"))
+
+  file <- tempfile(fileext = ".rds")
+  on.exit(unlink(file))
+  saveRDS(LEXICON, file)
+  expect_equal(parse_native(texts, lexicon = file), fixed)
+  # A newer version of the file replaces the one in memory.
+  saveRDS(LEXICON[1, ], file)
+  Sys.setFileTime(file, Sys.time() + 5)
+  again <- parse_native(texts, lexicon = file)
+  expect_identical(again[lemma != model_lemma, token], "Veuillez")
+})
+
+test_that("trankit_native: ALSI and trankitnative correct the same lemmas", {
+  skip_without_native()
+  skip_if_not("lexicon" %in% names(formals(trankitnative::trankit_parse)),
+              "older trankitnative")
+  home <- Sys.getenv("TRANKIT_MODEL_HOME", "~/.cache/trankit-alsi")
+  model <- trankitnative::trankit_load_model(file.path(home, "alsi-fr.trankit"))
+  text <- "Veuillez attendre les \u00e9lections municipales."
+  theirs <- trankitnative::trankit_parse(
+    model, text, lexicon = trankitnative::trankit_lexicon(LEXICON))
+  ours <- parse_native(text, lexicon = LEXICON)
+  expect_identical(ours$lemma, theirs$lemma)
+})
