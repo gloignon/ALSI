@@ -143,6 +143,9 @@ features$pos_surprisal_nn <- pos_surprisal_nn(
 # 11b) Dependency-triple surprisal — (head_pos, dep_rel, dep_pos) over tree
 #      arcs, scored with the distributed model (PUNCT/SYM excluded). Stupid
 #      Backoff handles the sparser triple space.
+#      The *_alsi tables need trees with `cop`, which restore_ud_tree() brings
+#      back below. A parser trained on trees without `cop` has none to restore:
+#      use the *_converted tables with it, here and in 11c.
 deprel_model <- readRDS("models/deprel_trigram_fr_gsd_alsi.Rds")
 # The model was trained on standard UD trees, where copular être is not a head.
 dt_ud_tree <- restore_ud_tree(features$parsed_corpus)

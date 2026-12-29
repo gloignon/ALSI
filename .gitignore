@@ -62,6 +62,10 @@ lexical_dbs/*
 models/*
 !models/pos_trigram_fr_gsd_alsi.Rds
 !models/pos_lm_fr_gsd_alsi.Rds
+!models/deprel_trigram_fr_gsd_alsi.Rds
+!models/deprel_trigram_fr_gsd_converted.Rds
+!models/attach_trigram_fr_gsd_alsi.Rds
+!models/attach_trigram_fr_gsd_converted.Rds
 !models/gam_sent_length_calibration.Rds
 
 # Burstiness norms — prepared internally (building them needs the
