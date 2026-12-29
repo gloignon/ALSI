@@ -8,6 +8,16 @@
 #                             exclude_pos = c("PUNCT", "SYM"))
 #   saveRDS(prepare_deprel_model(ng), "models/deprel_trigram_fr_gsd_alsi.Rds")
 #   saveRDS(prepare_attach_model(ng), "models/attach_trigram_fr_gsd_alsi.Rds")
+#
+# These tables follow the scheme where the copula depends on its predicate as
+# `cop`: score trees from restore_ud_tree() with them. For parsers trained
+# directly on trees where the copula heads the clause and `cop` is not used,
+# restore_ud_tree() has nothing to restore; build the *_converted tables the
+# same way from
+# "training/data/converted/fr_gsd-ud-train.conllu":
+#   models/deprel_trigram_fr_gsd_converted.Rds
+#   models/attach_trigram_fr_gsd_converted.Rds
+# The *_converted tables have no counts for any `cop` arc.
 
 library(data.table)
 

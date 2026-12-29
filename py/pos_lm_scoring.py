@@ -1,4 +1,7 @@
-"""Neural POS-sequence surprisal/entropy backend for ALSI.
+"""Neural POS-sequence surprisal/entropy scorer in PyTorch.
+
+Reference only: pos_surprisal_nn() now scores in R. The ALSI Golden Library
+uses this module to check the R implementation.
 
 Loads the trained UPOS next-tag language model (a small GRU exported as
 `models/pos_lm_fr_gsd_alsi.pt`) and scores tag sequences with their FULL left

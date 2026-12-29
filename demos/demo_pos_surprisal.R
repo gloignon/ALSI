@@ -6,8 +6,8 @@
 # - pos_surprisal(): a fixed-order POS trigram model. Fast, simple, but only
 #   sees the two preceding tags.
 # - pos_surprisal_nn(): a small GRU language model over UPOS sequences,
-#   conditioned on the *entire* left context of the sentence. Slower (loads
-#   PyTorch via reticulate) but scores every token, including the first one.
+#   conditioned on the *entire* left context of the sentence. Runs in R and
+#   scores every token, including the first one.
 #
 # POS surprisal (-log2 p) tells us how unexpected a word's grammatical
 # category is given its left context. High surprisal = unusual local POS
@@ -31,9 +31,8 @@
 # - models/french_gsd-remix_3.udpipe — the standard ALSI UDPipe model (same
 #   verb-retagging convention as the POS trigram model); downloaded
 #   automatically from the GitHub release if missing.
-# - models/pos_lm_fr_gsd_alsi.pt — the neural POS-LM checkpoint, ships with
-#   ALSI. Scoring requires reticulate + torch (installed automatically via
-#   reticulate::py_require() on first use).
+# - models/pos_lm_fr_gsd_alsi.Rds — the neural POS-LM weights, ships with
+#   ALSI.
 
 # 1) Setup ----
 
@@ -50,7 +49,7 @@ source("R/fnt_utility.R",          encoding = "UTF-8")
 # the models.
 EXCLUDE_POS    <- c("PUNCT", "SYM")
 USE_BOUNDARIES <- TRUE
-POS_LM_PATH    <- "models/pos_lm_fr_gsd_alsi.pt"
+POS_LM_PATH    <- "models/pos_lm_fr_gsd_alsi.Rds"
 
 # 2) Load the POS trigram model ----
 

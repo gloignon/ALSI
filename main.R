@@ -78,6 +78,9 @@ features <- list(parsed_corpus = dt_parsed_edit)
 
 # 4) Load lexical frequency databases
 dt_eqol    <- readRDS("lexical_dbs/dt_eqol.Rds")
+# fetch_eqol.R stores the word form as `word` and EQOL's frequency per million as
+# `acq_grade`.
+setnames(dt_eqol, c("word", "acq_grade"), c("token", "freq_u"))
 dt_franqus <- readRDS("lexical_dbs/dt_franqus.rds")
 dt_manulex <- readRDS("lexical_dbs/dt_manulex_token.Rds")
 dt_flelex  <- readRDS("lexical_dbs/dt_corpus_flelex.Rds")
@@ -133,16 +136,19 @@ features$pos_surprisal <- pos_surprisal(
 # 11a-nn) Neural POS surprisal — same UPOS sequences scored with a GRU language
 #     model conditioned on the full left context (not just two prior tags).
 #     Columns are suffixed _nn so they coexist with the trigram measures above.
-#     Requires reticulate + torch (managed via reticulate::py_require).
+#     Runs in R, without Python.
 features$pos_surprisal_nn <- pos_surprisal_nn(
   features$parsed_corpus,
-  model_path  = "models/pos_lm_fr_gsd_alsi.pt",
+  model_path  = "models/pos_lm_fr_gsd_alsi.Rds",
   exclude_pos = c("PUNCT", "SYM")
 )
 
 # 11b) Dependency-triple surprisal — (head_pos, dep_rel, dep_pos) over tree
 #      arcs, scored with the distributed model (PUNCT/SYM excluded). Stupid
 #      Backoff handles the sparser triple space.
+#      The *_alsi tables need trees with `cop`, which restore_ud_tree() brings
+#      back below. A parser trained on trees without `cop` has none to restore:
+#      use the *_converted tables with it, here and in 11c.
 deprel_model <- readRDS("models/deprel_trigram_fr_gsd_alsi.Rds")
 # The model was trained on standard UD trees, where copular être is not a head.
 dt_ud_tree <- restore_ud_tree(features$parsed_corpus)
@@ -173,6 +179,21 @@ features$burstiness <- burstiness_doc_features(features$parsed_corpus)
 # reticulate::py_require() manages the Python environment automatically.
 # If Python is not installed on this machine these sections are skipped.
 
+# data.table and torch each load their own OpenMP runtime. With several threads,
+# R can crash or hang while loading the models.
+Sys.setenv(OMP_NUM_THREADS = "1")
+
+# Declare the packages before anything starts Python: reticulate refuses changes
+# to them afterwards.
+reticulate::py_require(c(
+  "transformers>=4.41,<5",
+  "torch",
+  "tokenizers",
+  "sentence-transformers",
+  "numpy",
+  "scipy"
+))
+
 if (!reticulate::py_available(initialize = TRUE)) {
   warning(
     "Python not available — skipping sections 14-15 ",
@@ -182,14 +203,6 @@ if (!reticulate::py_available(initialize = TRUE)) {
 } else {
 
   library(reticulate)
-  py_require(c(
-    "transformers>=4.41,<5",
-    "torch",
-    "tokenizers",
-    "sentence-transformers",
-    "numpy",
-    "scipy"
-  ))
 
   # 14) Embeddings and embedding coherence ----
   features$embeddings <- corpus_embeddings(

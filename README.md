@@ -77,6 +77,30 @@ file `alsi-fr.trankit`, in `~/.cache/trankit-alsi/` or given as `trankit_model`.
 Neither is published yet. Trankit models trained on other CamemBERT or XLM-R
 encoders work too, once converted with the scripts of that package.
 
+### Correcting words with a dictionary
+
+A dictionary can correct words that the parser analyses in an impossible way. It works with
+the `udpipe` and `trankit_native` backends and is off by default:
+
+```r
+parse_text(texts, lexicon = "dictionary.rds")
+```
+
+- **Both backends** correct lemmas, such as *veuiller* for *vouloir*. The parser's lemma stays
+  in `model_lemma`.
+- **UDPipe** also corrects tags, such as *paiement* tagged as an adverb, when the dictionary
+  lists a single tag for the word. The sentence is then parsed again, so the tree can change
+  too. The original tags and features stay in `model_upos` and `model_feats`.
+
+The dictionary needs the columns `form`, `lemma`, `upos` and, if available, `feats`, with the
+tags used by the parser. ALSI does not include one. Results on the GSD test set (9,739 words,
+given to the parsers already split), with our dictionary:
+
+| Model | Tag errors | Lemma errors | LAS (%) |
+|---|---:|---:|---:|
+| UDPipe `french_gsd-remix_3` | 250 → 233 | 109 → 79 | 81.21 → 81.40 |
+| Trankit `alsi-fr` | not changed | 88 → 61 | not changed |
+
 ## French model benchmarks
 
 ### Sentence segmentation on running text
