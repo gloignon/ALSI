@@ -1,3 +1,15 @@
+coordination_features <- c(
+    "original", "same_pos", "same_family", "same_lemma", "left_pos",
+    "right_pos", "adjacent", "log_dist", "original_nearer",
+    "original_farther", "other_conj", "root", "parent_of_old",
+    "child_of_old", "parallel_role", "parallel_governor", "same_parent",
+    "role_match", "same_prep", "has_prep", "prep_mismatch", "same_det",
+    "has_det", "det_mismatch", "same_mods", "mods", "child_diff",
+    "cc_match", "same_number", "same_verbform", "near_match",
+    "original_match", "nominal", "verbal", "coord_noun", "coord_verb",
+    "case_parallel", "role_parallel", "adjacent_parallel", "punctuation"
+  )
+
 coordination_base <- function(x) sub(":.*", "", x)
 
 coordination_empty_pairs <- function() {
@@ -168,7 +180,7 @@ apply_heads <- function(p, ranking, threshold) {
   out
 }
 
-coordination_validate_scorer <- function(scorer, ud_model) {
+coordination_validate_scorer <- function(scorer, ud_model, model_bytes = Inf) {
   required <- c("version", "weights", "window", "threshold", "model_sha256")
   if (!is.list(scorer) || is.null(names(scorer)) ||
       anyDuplicated(names(scorer)) || !setequal(names(scorer), required)) {
@@ -205,27 +217,16 @@ coordination_validate_scorer <- function(scorer, ud_model) {
       is.na(ud_model) || !file.exists(ud_model) || dir.exists(ud_model)) {
     stop("ud_model must name an existing model file.", call. = FALSE)
   }
-  actual_sha <- digest::digest(file = ud_model, algo = "sha256")
+  actual_sha <- digest::digest(file = ud_model, algo = "sha256", length = model_bytes)
   if (!identical(tolower(expected_sha), tolower(actual_sha))) {
     stop("ud_model SHA-256 does not match scorer$model_sha256.",
          call. = FALSE)
   }
-  features <- c(
-    "original", "same_pos", "same_family", "same_lemma", "left_pos",
-    "right_pos", "adjacent", "log_dist", "original_nearer",
-    "original_farther", "other_conj", "root", "parent_of_old",
-    "child_of_old", "parallel_role", "parallel_governor", "same_parent",
-    "role_match", "same_prep", "has_prep", "prep_mismatch", "same_det",
-    "has_det", "det_mismatch", "same_mods", "mods", "child_diff",
-    "cc_match", "same_number", "same_verbform", "near_match",
-    "original_match", "nominal", "verbal", "coord_noun", "coord_verb",
-    "case_parallel", "role_parallel", "adjacent_parallel", "punctuation"
-  )
   simple <- c("original", "log_dist", "same_pos", "same_family",
               "adjacent", "near_match", "original_match",
               "adjacent_parallel")
   if (!setequal(names(weights), simple) &&
-      !setequal(names(weights), features)) {
+      !identical(names(weights), coordination_features)) {
     stop("scorer weights must match a supported simple or parallel model.",
          call. = FALSE)
   }
@@ -316,8 +317,8 @@ coordination_normalize_parsed <- function(parsed) {
   list(parsed = out, words = words)
 }
 
-score_coordination <- function(parsed, scorer, ud_model) {
-  coordination_validate_scorer(scorer, ud_model)
+score_coordination <- function(parsed, scorer, ud_model, model_bytes = Inf) {
+  coordination_validate_scorer(scorer, ud_model, model_bytes)
   normalized <- coordination_normalize_parsed(parsed)
   words <- normalized$words
   check_trees(words)

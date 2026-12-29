@@ -5,6 +5,7 @@ source(test_path("..", "..", "R", "fnt_corpus.R"), encoding = "UTF-8")
 scorer_path <- test_path("..", "..", "R", "coordination-v1.rds")
 model_path <- Sys.getenv("ALSI_COORDINATION_MODEL",
                          unset = "/Volumes/Shared/ALSI_dev/training/models/fr_gsd_alsi_20261227_075156.udpipe")
+embedded_path <- Sys.getenv("ALSI_EMBEDDED_MODEL", unset = "")
 texts <- c(a = "Le ciel est bleu et les oiseaux chantent.",
            b = "Les films de médecins et scientifiques fous.",
            c = "Il parle du travail des chercheurs et des étudiants.",
@@ -22,6 +23,19 @@ test_that("coordination scoring requires a dependency parser and compatible mode
   saveRDS(bad, file)
   expect_error(parse_text(texts, ud_model = model_path, coordination_scorer = file,
                           show_progress = FALSE), "SHA-256")
+})
+
+test_that("an embedded scorer is applied once and matches the separate scorer", {
+  skip_if_not(file.exists(embedded_path) && file.exists(model_path))
+  original <- parse_text(texts, ud_model = model_path, coordination_scorer = scorer_path,
+                         show_progress = FALSE)
+  embedded <- parse_text(texts, ud_model = embedded_path, show_progress = FALSE)
+  expect_identical(embedded, original)
+  expect_error(parse_text(texts, ud_model = embedded_path, coordination_scorer = scorer_path),
+               "already contains")
+  tags <- parse_text(texts, ud_model = embedded_path, parser = "none",
+                     reparse_copulas = FALSE, show_progress = FALSE)
+  expect_false("pre_coordination_head_token_id" %in% names(tags))
 })
 
 test_that("the optional scorer runs after corrections and is independent of chunking", {

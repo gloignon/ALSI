@@ -239,6 +239,7 @@ build_corpus <- function(path, verbose = FALSE, clean = TRUE, encoding = "UTF-8"
 #'   UDPipe dependency parsing. Applied after dictionary and copula corrections.
 #'   The model must match the scorer's SHA-256 fingerprint. When enabled,
 #'   \code{pre_coordination_head_token_id} records the head before scoring.
+#'   A model with embedded coordination weights activates its scorer automatically.
 #' @returns A \code{data.table} in CoNLL-U format (one row per token). With
 #'   \code{reparse_copulas = TRUE}, \code{ud_head_token_id} and
 #'   \code{ud_dep_rel} hold the parser's original tree. With a \code{lexicon},
@@ -273,8 +274,6 @@ parse_text <- function(txt,
       stop("parse_text | coordination_scorer must be an existing RDS file.", call. = FALSE)
     }
     scorer <- readRDS(coordination_scorer)
-    scoring <- new.env(parent = environment(parse_text))
-    sys.source(.coordination_script, envir = scoring)
   }
   if (!is.null(lexicon) && !backend %in% c("udpipe", "trankit_native")) {
     stop("parse_text | lexicon only works with the backends \"udpipe\" and ",
@@ -328,6 +327,30 @@ parse_text <- function(txt,
   # Check if the model file exists
   if (!file.exists(ud_model)) {
     stop(paste("UDPipe model not found at:", ud_model))
+  }
+  model_bytes <- Inf
+  if (parser != "none") {
+    embedded <- local({
+      con <- file(ud_model, "rb")
+      on.exit(close(con))
+      magic <- charToRaw("ALSI-CONJ-1")
+      if (file.size(ud_model) < length(magic)) return(FALSE)
+      seek(con, -length(magic), origin = "end")
+      identical(readBin(con, "raw", length(magic)), magic)
+    })
+    if (embedded || !is.null(coordination_scorer)) {
+      scoring <- new.env(parent = environment(parse_text))
+      sys.source(.coordination_script, envir = scoring)
+    }
+    if (embedded) {
+      if (!is.null(coordination_scorer)) {
+        stop("parse_text | The model already contains a coordination scorer.", call. = FALSE)
+      }
+      sys.source(file.path(dirname(.coordination_script), "coordination-model.R"), envir = scoring)
+      bundle <- scoring$read_coordination(ud_model)
+      scorer <- bundle$scorer
+      model_bytes <- bundle$model_bytes
+    }
   }
   
   normalize_input <- function(x) {
@@ -397,9 +420,9 @@ parse_text <- function(txt,
     if (reparse_copulas) {
       result <- reparse_copular_etre(result, .udpipe_reparser(ud_model))
     }
-    if (!is.null(coordination_scorer)) {
+    if (!is.null(coordination_scorer) || is.finite(model_bytes)) {
       original_heads <- result$head_token_id
-      result <- scoring$score_coordination(result, scorer, ud_model)
+      result <- scoring$score_coordination(result, scorer, ud_model, model_bytes)
       result[, pre_coordination_head_token_id := original_heads]
     }
     return(result)

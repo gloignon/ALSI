@@ -118,6 +118,11 @@ before the scorer runs. Existing `ud_head_token_id` and `ud_dep_rel` keep their
 usual meaning. The scorer leaves labels and copular predicate attachments intact
 and rejects changes that would introduce cycles. The default is `NULL`.
 
+Alternatively, supply the experimental single-file model with embedded weights
+as `ud_model` and omit `coordination_scorer`. ALSI detects the extension and
+checks the original model fingerprint and the weight checksum. Ordinary UDPipe
+loaders ignore the extension. The base parser and its training weights are identical.
+
 In raw-text experiments with the French lexicon, coordination LAS rose from
 65.10% to 71.14% on GSD and from 58.06% to 65.30% on Sequoia. The benchmark
 used one sentence per document. Results are exploratory because earlier error
