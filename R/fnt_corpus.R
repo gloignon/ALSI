@@ -8,7 +8,7 @@ library(udpipefast)
 # from a different working directory.
 .coordination_script <- local({
   files <- unlist(lapply(sys.frames(), function(frame) frame$ofile), use.names = FALSE)
-  files <- files[basename(files) == "fnt_corpus.R"]
+  files <- files[basename(as.character(files)) == "fnt_corpus.R"]
   path <- if (length(files)) tail(files, 1L) else "R/fnt_corpus.R"
   file.path(dirname(normalizePath(path, mustWork = FALSE)), "coordination-predict.R")
 })
