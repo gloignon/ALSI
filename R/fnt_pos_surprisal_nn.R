@@ -21,11 +21,15 @@ library(data.table)
 #' \code{pos_surprisal()} columns in the same feature table for direct
 #' comparison.
 #'
+#' Scoring runs in R, without Python. A tag absent from the model's vocabulary
+#' gets \code{NA} surprisal and enters the context as \code{<pad>}.
+#'
 #' @param dt_corpus data.table with at minimum \code{doc_id},
 #'   \code{sentence_id}, \code{token_id}, \code{upos}. Rows must be in surface
 #'   order within each sentence.
-#' @param model_path Path to the exported checkpoint. Default
-#'   \code{"models/pos_lm_fr_gsd_alsi.pt"}.
+#' @param model_path Path to the model weights, an \code{.Rds} list with the
+#'   vocabulary \code{itos} and the weight matrices \code{state_dict}. Default
+#'   \code{"models/pos_lm_fr_gsd_alsi.Rds"}.
 #' @param exclude_pos Character vector of UPOS tags to drop before forming tag
 #'   sequences (so they do not interrupt the context). Mirror the choice used
 #'   for \code{pos_surprisal()} when comparing the two.
@@ -38,13 +42,9 @@ library(data.table)
 #'     \item{\code{doc_surprisal}}{Per-document mean/sd of the three measures.}
 #'   }
 pos_surprisal_nn <- function(dt_corpus,
-                             model_path = "models/pos_lm_fr_gsd_alsi.pt",
+                             model_path = "models/pos_lm_fr_gsd_alsi.Rds",
                              exclude_pos = character(0)) {
-  if (!requireNamespace("reticulate", quietly = TRUE)) {
-    stop("Package 'reticulate' is required. Install it with install.packages('reticulate').")
-  }
-  reticulate::py_require("torch", action = "add")
-  reticulate::source_python("py/pos_lm_scoring.py")
+  model <- .read_pos_lm(model_path)
 
   dt <- setDT(copy(dt_corpus))[, .(doc_id, sentence_id, token_id, upos)]
   dt[, .ord := .I]  # preserve global surface order
@@ -63,15 +63,14 @@ pos_surprisal_nn <- function(dt_corpus,
   # of first appearance; order(.ord) guarantees within-group order.
   sents <- dt[order(.ord), .(tags = list(upos)), by = .(doc_id, sentence_id)]
 
-  scored <- score_pos_sentences(sents$tags, model_path)
+  rows <- dt[order(.ord), .(rows = list(.I)), by = .(doc_id, sentence_id)]$rows
+  scored <- .score_tag_sequences(sents$tags, model)
 
-  # Flatten back; results align position-by-position with dt[order(.ord)].
-  surpr <- unlist(lapply(scored, `[[`, "surprisal"), use.names = FALSE)
-  ent   <- unlist(lapply(scored, `[[`, "entropy"),   use.names = FALSE)
-
+  # `scored` follows the sentences; put each value back on its own token, since
+  # the rows of a sentence need not be adjacent.
   dt <- dt[order(.ord)]
-  dt[, pos_surprisal_nn := surpr]
-  dt[, pos_entropy_nn   := ent]
+  dt[unlist(rows), `:=`(pos_surprisal_nn = scored$surprisal,
+                        pos_entropy_nn   = scored$entropy)]
   # Entropy reduction: drop in predictive uncertainty from the previous token's
   # context to this one's (positive = uncertainty fell). Mirrors pos_surprisal().
   dt[, pos_entropy_reduction_nn := shift(pos_entropy_nn, 1L) - pos_entropy_nn,
@@ -96,4 +95,107 @@ pos_surprisal_nn <- function(dt_corpus,
     sent_surprisal  = agg(c("doc_id", "sentence_id")),
     doc_surprisal   = agg("doc_id")
   )
+}
+
+# --- GRU inference -----------------------------------------------------------
+# Same code as predict_metrics() in the ALSI Golden Library, where it is
+# checked against py/pos_lm_scoring.py.
+
+.read_pos_lm <- function(model_path) {
+  if (grepl("\\.pt$", model_path)) {
+    stop("pos_surprisal_nn() now reads R weights, not PyTorch checkpoints. ",
+         "Use models/pos_lm_fr_gsd_alsi.Rds.", call. = FALSE)
+  }
+  weights <- readRDS(model_path)
+  state <- weights$state_dict
+  n_layers <- sum(grepl("^gru\\.weight_ih_l[0-9]+$", names(state)))
+  parts <- c("weight_ih", "weight_hh", "bias_ih", "bias_hh")
+  model <- list(
+    vocabulary = weights$itos,
+    pad_id     = match("<pad>", weights$itos),
+    bos_id     = match("<bos>", weights$itos),
+    embedding  = state[["embed.weight"]],
+    projection = state[["proj.weight"]],
+    projection_bias = state[["proj.bias"]],
+    hidden_dim = ncol(state[["proj.weight"]]),
+    layers = lapply(seq_len(n_layers) - 1L, function(i) {
+      layer <- state[paste0("gru.", parts, "_l", i)]
+      names(layer) <- parts
+      layer
+    })
+  )
+  if (n_layers == 0L || anyNA(c(model$pad_id, model$bos_id)) ||
+      nrow(model$embedding) != length(model$vocabulary) ||
+      nrow(model$projection) != length(model$vocabulary)) {
+    stop("Invalid POS language model: ", model_path, call. = FALSE)
+  }
+  return(model)
+}
+
+# Score tag sequences together. Sequences are sorted by decreasing length, so
+# at each position the unfinished ones are the first columns of every matrix
+# and no padding is needed. Returns surprisal and entropy (bits) in the order
+# of unlist(sequences).
+.score_tag_sequences <- function(sequences, model, batch_size = 256L) {
+  lengths <- lengths(sequences)
+  tag_ids <- match(unlist(sequences, use.names = FALSE), model$vocabulary)
+  offsets <- cumsum(lengths) - lengths
+  output <- list(surprisal = rep(NA_real_, sum(lengths)),
+                 entropy   = rep(NA_real_, sum(lengths)))
+  by_length <- order(lengths, decreasing = TRUE)
+  by_length <- by_length[lengths[by_length] > 0L]
+  batches <- split(by_length, (seq_along(by_length) - 1L) %/% batch_size)
+
+  for (batch in batches) {
+    hidden <- lapply(model$layers, function(layer) {
+      matrix(0, nrow = model$hidden_dim, ncol = length(batch))
+    })
+    input_ids <- rep(model$bos_id, length(batch))
+    for (position in seq_len(lengths[batch[1L]])) {
+      active <- seq_len(sum(lengths[batch] >= position))
+      hidden <- lapply(hidden, function(h) h[, active, drop = FALSE])
+      hidden <- .gru_step(
+        t(model$embedding[input_ids[active], , drop = FALSE]), hidden, model
+      )
+      cells <- offsets[batch[active]] + position
+      observed_ids <- tag_ids[cells]
+
+      # <pad> and <bos> can never be the next tag.
+      logits <- model$projection %*% hidden[[length(hidden)]] +
+        model$projection_bias
+      logits[c(model$pad_id, model$bos_id), ] <- -Inf
+      top <- logits[cbind(max.col(t(logits), ties.method = "first"), active)]
+      logits <- logits - rep(top, each = nrow(logits))
+      log_p <- logits - rep(log(colSums(exp(logits))), each = nrow(logits))
+      p <- exp(log_p)
+      terms <- p * log_p
+      terms[p == 0] <- 0
+      output$surprisal[cells] <- -log_p[cbind(observed_ids, active)] / log(2)
+      output$entropy[cells]   <- -colSums(terms) / log(2)
+
+      input_ids <- observed_ids
+      input_ids[is.na(input_ids)] <- model$pad_id
+    }
+  }
+  return(output)
+}
+
+# One recurrent step. `input` and each element of `hidden` have one column per
+# sequence; weight rows are ordered reset, update, new, as in PyTorch.
+.gru_step <- function(input, hidden, model) {
+  h <- model$hidden_dim
+  for (i in seq_along(model$layers)) {
+    layer <- model$layers[[i]]
+    from_input  <- layer$weight_ih %*% input + layer$bias_ih
+    from_hidden <- layer$weight_hh %*% hidden[[i]] + layer$bias_hh
+    gates  <- plogis(from_input + from_hidden)
+    reset  <- gates[seq_len(h), , drop = FALSE]
+    update <- gates[h + seq_len(h), , drop = FALSE]
+    new    <- 2L * h + seq_len(h)
+    candidate <- tanh(from_input[new, , drop = FALSE] +
+                        reset * from_hidden[new, , drop = FALSE])
+    input <- (1 - update) * candidate + update * hidden[[i]]
+    hidden[[i]] <- input
+  }
+  return(hidden)
 }

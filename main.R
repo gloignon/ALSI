@@ -133,10 +133,10 @@ features$pos_surprisal <- pos_surprisal(
 # 11a-nn) Neural POS surprisal — same UPOS sequences scored with a GRU language
 #     model conditioned on the full left context (not just two prior tags).
 #     Columns are suffixed _nn so they coexist with the trigram measures above.
-#     Requires reticulate + torch (managed via reticulate::py_require).
+#     Runs in R, without Python.
 features$pos_surprisal_nn <- pos_surprisal_nn(
   features$parsed_corpus,
-  model_path  = "models/pos_lm_fr_gsd_alsi.pt",
+  model_path  = "models/pos_lm_fr_gsd_alsi.Rds",
   exclude_pos = c("PUNCT", "SYM")
 )
 
