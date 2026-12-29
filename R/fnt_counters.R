@@ -319,14 +319,16 @@ sent_length_variability <- function(parsed_corpus) {
 #' @export
 referential_features <- function(parsed_corpus) {
   dt <- data.table::as.data.table(parsed_corpus)[compte == TRUE]
+  # Contracted forms (du, des) count as words but have no UPOS, so compare with
+  # %in%, which treats a missing tag as no match.
   has_feat <- \(pattern) !is.na(dt$feats) & grepl(pattern, dt$feats)
   dt[, `:=`(
-    is_noun     = upos == "NOUN",
-    is_pron     = upos == "PRON",
-    is_personal = upos == "PRON" & has_feat("PronType=Prs") &
+    is_noun     = upos %in% "NOUN",
+    is_pron     = upos %in% "PRON",
+    is_personal = upos %in% "PRON" & has_feat("PronType=Prs") &
       !has_feat("Poss=Yes"),
     is_poss     = has_feat("Poss=Yes"),
-    is_def_art  = upos == "DET" & has_feat("Definite=Def")
+    is_def_art  = upos %in% "DET" & has_feat("Definite=Def")
   )]
   ratio <- \(num, den) if (den == 0L) NA_real_ else num / den
   result <- dt[, .(
